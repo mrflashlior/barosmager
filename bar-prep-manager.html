@@ -1,0 +1,2398 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="theme-color" content="#0a0a0f"/>
+  <title>Bar Prep Manager 🍸</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🍸%3C/text%3E%3C/svg%3E"/>
+
+  <!-- React 18 -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+
+  <!-- Babel (JSX transform in browser) -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- SheetJS (Excel export) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+  <!-- Lucide React (icons) -->
+  <script src="https://unpkg.com/lucide-react@0.383.0/dist/umd/lucide-react.js"></script>
+
+  <style>
+    html, body, #root { height: 100%; margin: 0; padding: 0; background: #0a0a0f; }
+    * { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+    input, textarea, select { -webkit-user-select: text; user-select: text; }
+    #loader { position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0a0a0f;color:#d4af37;font-family:sans-serif;font-size:18px;gap:16px;z-index:9999; }
+    #loader .spinner { width:40px;height:40px;border:3px solid #333;border-top-color:#d4af37;border-radius:50%;animation:spin 0.8s linear infinite; }
+    @keyframes spin { to { transform:rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="loader">
+    <div class="spinner"></div>
+    <div>🍸 Bar Prep Manager טוען...</div>
+    <div style="font-size:13px;color:#888;margin-top:8px">אם המסך נשאר ריק, בדוק חיבור אינטרנט</div>
+  </div>
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+    /* ── Globals from CDN ── */
+    const { useState, useEffect, useRef } = React;
+    const XLSX = window.XLSX;
+    const {
+      Search, ChevronLeft, CheckCircle, Download, Trash2,
+      Plus, Minus, ChevronDown, ChevronUp, ClipboardList,
+      Timer, X, Filter, ShoppingCart, CalendarCheck, Check,
+    } = LucideReact;
+
+
+const FONT = `@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500;600&display=swap');`;
+
+const BASE_CSS = `
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  button { cursor: pointer; font-family: 'DM Sans', sans-serif; }
+  input { outline: none; font-family: 'DM Sans', sans-serif; }
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-thumb { background: #252532; border-radius: 3px; }
+  input::placeholder { color: #47435a; }
+  @media (max-width: 640px) {
+    .recipe-grid { grid-template-columns: 1fr !important; }
+    .detail-pad { padding: 16px 14px 100px !important; }
+    .header-pad { padding: 14px 16px !important; }
+    .summary-pad { padding: 16px 14px 80px !important; }
+  }
+  @keyframes fadeInUp {
+    from { opacity:0; transform:translateX(-50%) translateY(10px); }
+    to   { opacity:1; transform:translateX(-50%) translateY(0); }
+  }
+`;
+
+const C = {
+  bg: "#0a0a0f", card: "#16161e", cardHover: "#1c1c28",
+  border: "#252532", gold: "#c9a84c",
+  goldDim: "rgba(201,168,76,0.12)", goldBorder: "rgba(201,168,76,0.35)",
+  text: "#e8e0d0", muted: "#7a7085", dim: "#47435a",
+  success: "#52c78a", danger: "#c9504c",
+};
+
+const CAT_COLORS = {
+  "תפריט 2026": { bg:"rgba(201,168,76,0.12)",  border:"rgba(201,168,76,0.35)",  text:"#c9a84c" },
+  "תפריט 2024": { bg:"rgba(100,140,220,0.12)", border:"rgba(100,140,220,0.35)", text:"#7aa4e8" },
+  "גנרי":       { bg:"rgba(82,199,138,0.12)",  border:"rgba(82,199,138,0.35)",  text:"#52c78a" },
+};
+const EQ_COLORS = {
+  "Thermomix":        "#e8a44c",
+  "Sous Vide":        "#7aa4e8",
+  "Vitamix":          "#c97aa4",
+  "וואקום":           "#a47ae8",
+  "Force Carbonate":  "#4cb8e8",
+  "בלנדר":            "#52c78a",
+  "Fine Mesh":        "#a4c8e8",
+  "פילטר קפה":        "#b87c52",
+  "פילטר נייר":       "#c8b87a",
+  "הקפאה":            "#7ad4e8",
+  "תסיסה":            "#c87aa4",
+  "תנור":             "#e87a52",
+  "מטחנה":            "#a4e8a4",
+  "Overhead Stirrer": "#9a7ae8",
+};
+function catColor(cat) {
+  return CAT_COLORS[cat] || { bg:"rgba(150,150,180,0.12)", border:"rgba(150,150,180,0.3)", text:"#aaa" };
+}
+
+/* ─────────────────────────── RECIPE DATA ─────────────────────────── */
+const RECIPES = [
+  /* ══ MENU 2026 ══ */
+  {
+    id:"mint-splash", name:"Mint Splash", category:"תפריט 2026",
+    unit:'ל"י', baseYield:3.45, emoji:"🌿",
+    equipment:["וואקום","הקפאה"],
+    ingredients:[
+      {name:"Mint Washed Gin",amount:1500,unit:'מ"ל'},
+      {name:"Saint Germain",amount:225,unit:'מ"ל'},
+      {name:"Malic Acid Solution 4%",amount:225,unit:'מ"ל'},
+      {name:"Martini Bianco",amount:750,unit:'מ"ל'},
+      {name:"מים",amount:750,unit:'מ"ל'},
+    ],
+    steps:[
+      'מכינים Mint Washed Gin מראש — 48 שעות לפחות (ראה תת-מתכון)',
+      'מכינים Malic Acid Solution: 96 גרם מים + 4 גרם Malic Acid',
+      'מוזגים לכלי: 1500מ״ל Mint Washed Gin',
+      'מוסיפים 225מ״ל Saint Germain',
+      'מוסיפים 225מ״ל Malic Acid Solution',
+      'מוסיפים 750מ״ל Martini Bianco ו-750מ״ל מים',
+      'מערבבים היטב, מבקבקים ומאחסנים בקירור',
+    ],
+    subRecipes:[{
+      name:"Mint Washed Gin",
+      ingredients:[
+        {name:"ג'ין",amount:1000,unit:'מ"ל'},
+        {name:"עלי נענע עם גבעול",amount:120,unit:"גרם"},
+        {name:"סוכר",amount:240,unit:"גרם"},
+        {name:"מים",amount:140,unit:'מ"ל'},
+      ],
+      steps:[
+        "אוטמים בוואקום: נענע + סוכר — 24 שעות",
+        "מוסיפים ג'ין ומקפיאים 24 שעות נוספות",
+        "מסננים ומוסיפים 140מ״ל מים",
+      ],
+    }],
+    notes:"⏱ זמן הכנה: 48 שעות (Mint Washed Gin חייב מראש)",
+  },
+  {
+    id:"roundhouse", name:"Roundhouse", category:"תפריט 2026",
+    unit:'ל"י', baseYield:4, emoji:"🌺",
+    equipment:["Fine Mesh","פילטר נייר"],
+    ingredients:[
+      {name:"אננס",amount:1,unit:"יח' (כתוש)"},
+      {name:"פלפל אנגלי",amount:6,unit:"גרגרים"},
+      {name:"קינמון",amount:2,unit:"מקלות"},
+      {name:"זרעי כוסברה",amount:20,unit:"גרגרים"},
+      {name:"טונקה",amount:0.5,unit:"פול (חצי)"},
+      {name:"סוכר",amount:450,unit:"גרם"},
+      {name:"זסטים לימון",amount:50,unit:"גרם"},
+      {name:"מיץ לימון",amount:400,unit:"גרם"},
+      {name:"Habanero Vodka",amount:30,unit:'מ"ל'},
+      {name:"חליטת היביסקוס",amount:240,unit:'מ"ל'},
+      {name:"Chocolate Bitters",amount:30,unit:'מ"ל'},
+      {name:"טקילה",amount:1400,unit:'מ"ל'},
+      {name:"מים רותחים",amount:500,unit:'מ"ל'},
+      {name:"משקה קוקוס",amount:600,unit:'מ"ל'},
+      {name:"חלב סויה",amount:600,unit:'מ"ל'},
+    ],
+    steps:[
+      "כותשים היטב אננס אחד בתוך מיכל גדול",
+      "טוחנים: 6 פלפל אנגלי, 2 קינמון, 20 כוסברה, חצי טונקה",
+      "מוסיפים: 450 גרם סוכר, זסטים (~50 גרם), 400 גרם מיץ לימון",
+      "מוסיפים 30מ״ל Habanero Vodka",
+      "מכינים חליטת היביסקוס: 10 גרם + 300 גרם מים רותחים, מסננים",
+      "מוסיפים 240מ״ל חליטת היביסקוס + 30מ״ל Chocolate Bitters",
+      "מוסיפים 1400מ״ל טקילה",
+      "מוזגים 500מ״ל מים רותחים ומערבבים היטב",
+      "משרים לפחות 6 שעות",
+      "מסננים ב-Fine Mesh",
+      "מוזגים על: 600מ״ל משקה קוקוס + 600מ״ל חלב סויה — נותנים להיקרש",
+      "מסננים בנייר פילטר עד שקוף לחלוטין",
+    ],
+    notes:"⏱ השרייה 6+ שעות + סינון ארוך. מניב ~4 ליטר",
+  },
+  {
+    id:"super-star", name:"Super Star", category:"תפריט 2026",
+    unit:'ל"י', baseYield:1.14, emoji:"⭐",
+    equipment:["וואקום","Force Carbonate"],
+    ingredients:[
+      {name:"Finlandia Vodka",amount:400,unit:"גרם"},
+      {name:"Passion Fruit Cordial",amount:300,unit:"גרם"},
+      {name:"Bianco Vermouth",amount:100,unit:"גרם"},
+      {name:"מיץ לימון",amount:100,unit:"גרם"},
+      {name:"Simple Syrup",amount:60,unit:"גרם"},
+      {name:"וניל",amount:4,unit:"גרם"},
+      {name:"מים",amount:180,unit:"גרם"},
+      {name:"יוגורט שלם",amount:420,unit:"גרם"},
+    ],
+    steps:[
+      "מכינים Passion Fruit Cordial (ראה תת-מתכון)",
+      "מערבבים: 400ג Finlandia + 300ג Cordial + 100ג Vermouth + 100ג מיץ לימון + 60ג Syrup + 4ג וניל + 180ג מים",
+      "מוזגים תערובת על 420 גרם יוגורט שלם — נותנים להיקרש",
+      "מסננים דרך Fine Mesh ואז נייר פילטר",
+      "מצננים היטב",
+      "Force Carbonate: 40 PSI × 3 פעמים",
+    ],
+    subRecipes:[{
+      name:"Passion Fruit Cordial",
+      ingredients:[
+        {name:"פסיפלורה",amount:550,unit:"גרם"},
+        {name:"סוכר",amount:165,unit:"גרם"},
+        {name:"Citric Acid",amount:15,unit:"גרם"},
+      ],
+      steps:["מערבבים פסיפלורה + סוכר + Citric Acid","מסננים לנוזל נקי"],
+    }],
+    notes:"⚡ Force carbonate: 40 PSI × 3 לאחר צינון",
+  },
+  {
+    id:"mean-bean", name:"Mean Bean", category:"תפריט 2026",
+    unit:'ל"י', baseYield:0.5, emoji:"🫘",
+    equipment:["בלנדר"],
+    ingredients:[
+      {name:"שעועית ירוקה (שלנשאלה)",amount:250,unit:"גרם"},
+      {name:"מים",amount:250,unit:"גרם"},
+      {name:"מלח",amount:6,unit:"גרם"},
+    ],
+    steps:[
+      "מכינים Fake Lime: 40ג Citric + 20ג Malic + 940מ״ל מים",
+      "מבשלים/שולקים שעועית ירוקה",
+      "טוחנים בבלנדר: 250ג שעועית + 250ג מים + 6ג מלח",
+      "מסננים דרך Fine Mesh",
+      "מכינים סירופ 1:1 עם סוכר לפי משקל",
+      "מערבבים סירופ שעועית 1:1 עם Fake Lime לפי נפח",
+    ],
+    subRecipes:[{
+      name:"Fake Lime",
+      ingredients:[
+        {name:"Citric Acid",amount:40,unit:"גרם"},
+        {name:"Malic Acid",amount:20,unit:"גרם"},
+        {name:"מים",amount:940,unit:'מ"ל'},
+      ],
+      steps:["מערבבים עד המסה מלאה"],
+    }],
+    notes:"The Mean: 50מ״ל Finlandia + 3.5מ״ל Génépy + 3.5מ״ל Ancho Verde",
+  },
+  {
+    id:"akira", name:"Akira", category:"תפריט 2026",
+    unit:'מ"ל', baseYield:180, emoji:"🍵",
+    equipment:["Sous Vide","וואקום"],
+    ingredients:[
+      {name:"טקילה",amount:200,unit:"גרם"},
+      {name:"White Miso",amount:20,unit:"גרם"},
+    ],
+    steps:[
+      "מערבבים: 200ג טקילה + 20ג White Miso",
+      "Sous Vide: 57°C למשך שעה אחת",
+      "מסננים דרך Fine Mesh לנוזל צלול",
+      "מאחסנים בקירור",
+    ],
+    subRecipes:[{
+      name:"Rosemary Syrup (Thermomix)",
+      ingredients:[
+        {name:"סוכר",amount:100,unit:"גרם"},
+        {name:"מים",amount:100,unit:"גרם"},
+        {name:"חומץ אורז",amount:50,unit:"גרם"},
+        {name:"רוזמרין",amount:20,unit:"גרם"},
+      ],
+      steps:["Thermomix: 65°C, מהירות 2.5, 5 דקות","מסננים"],
+    }],
+    notes:"Miso Tequila בלבד. Rosemary Syrup מוכן בנפרד",
+  },
+  {
+    id:"wendy", name:"Wendy", category:"תפריט 2026",
+    unit:'ל"י', baseYield:1, emoji:"🫐",
+    equipment:["תנור"],
+    ingredients:[
+      {name:"ג'ין",amount:1000,unit:'מ"ל'},
+      {name:"סלק (קלוף וחתוך)",amount:300,unit:"גרם"},
+    ],
+    steps:[
+      "קולפים וחותכים סלק",
+      "אופים בתנור: 200°C למשך 20 דקות",
+      "משרים: 1L ג'ין + 300ג סלק — שבוע שלם",
+      "מסננים",
+    ],
+    subRecipes:[{
+      name:"Apple Cordial",
+      ingredients:[
+        {name:"מיץ תפוחים",amount:750,unit:'מ"ל'},
+        {name:"סוכר",amount:375,unit:"גרם"},
+        {name:"מים",amount:75,unit:'מ"ל'},
+        {name:"Citric Acid",amount:10,unit:"גרם"},
+        {name:"Malic Acid",amount:7.5,unit:"גרם"},
+        {name:"מלח",amount:1.5,unit:"גרם"},
+        {name:"ויטמין C",amount:1,unit:"כפית"},
+      ],
+      steps:[
+        "סוחטים תפוחים + מוסיפים כפית ויטמין C למיץ",
+        "Overhead Stirrer 10 דקות: מיץ + סוכר + מים + חומצות + מלח",
+        "לכל 300מ״ל קורדיאל: 150מ״ל Crème de Banane + 150מ״ל Falernum",
+      ],
+    }],
+    notes:"⏱ Beetroot Gin: השרייה שבוע מראש!",
+  },
+  {
+    id:"penina", name:"Penina — H.O.T.", category:"תפריט 2026",
+    unit:'ל"י', baseYield:1.3, emoji:"🍊",
+    equipment:["Thermomix"],
+    ingredients:[
+      {name:"טחינה",amount:300,unit:"גרם"},
+      {name:"דבש",amount:500,unit:"גרם"},
+      {name:"מיץ תפוז",amount:500,unit:"גרם"},
+      {name:"קינמון",amount:1,unit:"גרם"},
+      {name:"אגוז מוסקט",amount:1,unit:"יח'"},
+      {name:"Gum Arabic",amount:9,unit:"גרם"},
+      {name:"Xanthan Gum",amount:1,unit:"גרם"},
+    ],
+    steps:[
+      "Thermomix: 50°C, מהירות 3, 3 דקות — טחינה + דבש + מיץ תפוז + קינמון + מוסקט",
+      "ללא חימום — מהירות 6, דקה אחת: 9ג Gum Arabic + 1ג Xanthan Gum",
+      "מצננים לפני אחסון בקירור",
+    ],
+    notes:"H.O.T. = Honey Orange Tahini. Thermomix חובה",
+  },
+  {
+    id:"daydream", name:"Daydream", category:"תפריט 2026",
+    unit:'מ"ל', baseYield:750, emoji:"🥣",
+    equipment:["Overhead Stirrer","פילטר נייר"],
+    ingredients:[
+      {name:"חלב חם",amount:1000,unit:'מ"ל'},
+      {name:"קורנפלקס",amount:100,unit:"גרם"},
+      {name:"Citric Solution 6%",amount:60,unit:'מ"ל'},
+      {name:"סוכר קנה",amount:250,unit:"גרם"},
+    ],
+    steps:[
+      "Overhead Stirrer 10 דקות: 1000מ״ל חלב חם + 100ג קורנפלקס",
+      "מסננים — שומרים את הנוזל (Whey)",
+      "מוסיפים 60מ״ל Citric Solution 6%",
+      "ממתינים 20 דקות",
+      "מסננים דרך נייר פילטר",
+      "סירופ 2:1: לכל 500ג Whey — 250ג סוכר קנה",
+    ],
+    notes:"Citric גורם לקרישת הWhey — תהליך נורמלי",
+  },
+  {
+    id:"coco-butter-kisses", name:"Coco Butter Kisses", category:"תפריט 2026",
+    unit:'מ"ל', baseYield:800, emoji:"🥥",
+    equipment:["Sous Vide","וואקום"],
+    ingredients:[
+      {name:"Coco Jack (לאחר Sous Vide)",amount:500,unit:'מ"ל'},
+      {name:"Ardbeg Uigeadail",amount:100,unit:'מ"ל'},
+      {name:"Crème de Cacao",amount:200,unit:'מ"ל'},
+    ],
+    steps:[
+      "מכינים Coco Jack (ראה תת-מתכון)",
+      "מערבבים: 500מ״ל Coco Jack + 100מ״ל Ardbeg + 200מ״ל Crème de Cacao",
+      "De Spicy Blend: Shata + מלח + סוכר 1:1:1",
+    ],
+    subRecipes:[{
+      name:"Coco Jack",
+      ingredients:[
+        {name:"Jack Bonded Whiskey",amount:1000,unit:'מ"ל'},
+        {name:"Coconut Oil",amount:100,unit:"גרם"},
+      ],
+      steps:[
+        "מערבבים ג'ק + שמן קוקוס",
+        "Sous Vide: 60°C שעה אחת",
+        "מצננים — שומן מתקרש ומסננים שנית",
+      ],
+    }],
+  },
+  {
+    id:"lucid-dreams", name:"Lucid Dreams", category:"תפריט 2026",
+    unit:'ל"י', baseYield:2, emoji:"💫",
+    equipment:["Force Carbonate"],
+    ingredients:[
+      {name:"תה ורבנה + למון גראס",amount:1,unit:"חלק (15 גרם לליטר)"},
+      {name:"מים קרים",amount:15,unit:"חלקים"},
+    ],
+    steps:[
+      "Cold Brew: ורבנה + למון גראס — יחס 15:1 (100ג תה → 1500מ״ל מים)",
+      "24 שעות בקירור",
+      "מסננים",
+      "מוסיפים כמות שווה של מים נוספת (דילול 1:1)",
+      "Force Carbonate: 40 PSI",
+    ],
+    notes:"⏱ Cold Brew: 24 שעות מראש. מפחיתים רק לפני שירות",
+  },
+  {
+    id:"agua-de-vesper", name:"Agua de Vesper", category:"תפריט 2026",
+    unit:'ל"י', baseYield:2, emoji:"🌹",
+    equipment:["Fine Mesh"],
+    ingredients:[
+      {name:"מים חמים",amount:1000,unit:'מ"ל'},
+      {name:"סוכר",amount:250,unit:"גרם"},
+      {name:"Citric Acid",amount:10,unit:"גרם"},
+      {name:"היביסקוס מיובש",amount:20,unit:"גרם"},
+      {name:"קינמון",amount:10,unit:"גרם"},
+      {name:"טונקה",amount:5,unit:"גרם"},
+      {name:"הל",amount:3,unit:"גרם"},
+      {name:"מים קרים",amount:1000,unit:'מ"ל'},
+    ],
+    steps:[
+      "מערבבים לתוך 1000מ״ל מים חמים: סוכר + Citric + היביסקוס + קינמון + טונקה + הל",
+      "מנוחה 20 דקות",
+      "מוסיפים 1000מ״ל מים קרים",
+      "מסננים דרך Fine Mesh",
+    ],
+    notes:"שומר בקירור עד שבוע",
+  },
+
+  /* ══ MENU 2024 ══ */
+  {
+    id:"cucumber-cordial", name:"Cucumber Cordial", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:800, emoji:"🥒",
+    equipment:["בלנדר"],
+    ingredients:[
+      {name:"מלפפון חתוך",amount:145,unit:"גרם"},
+      {name:"מים",amount:250,unit:"גרם"},
+      {name:"מלח",amount:6,unit:"גרם"},
+      {name:"סוכר",amount:1,unit:"1:1 עם הנוזל"},
+      {name:"Fake Lime",amount:1,unit:"1:1 עם הסירופ"},
+    ],
+    steps:[
+      "בלנד: 145ג מלפפון + 250ג מים + 6ג מלח",
+      "מסננים דרך Fine Mesh",
+      "מכינים סירופ 1:1 עם סוכר לפי משקל",
+      "מכינים Fake Lime (ראה תת-מתכון)",
+      "מערבבים סירופ מלפפון 1:1 עם Fake Lime לפי נפח",
+    ],
+    subRecipes:[{
+      name:"Fake Lime",
+      ingredients:[
+        {name:"מים",amount:960,unit:'מ"ל'},
+        {name:"Citric Acid",amount:40,unit:"גרם"},
+        {name:"Malic Acid",amount:20,unit:"גרם"},
+      ],
+      steps:["מערבבים עד המסה מלאה"],
+    }],
+    notes:"Pickle Spritz — פרי-מיקס: 45מ״ל Martini Bianco + 15מ״ל Martini Ambrato",
+  },
+  {
+    id:"naked-malt-turmeric", name:"Naked Malt Turmeric", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:800, emoji:"🌿",
+    equipment:["Sous Vide","וואקום","פילטר קפה"],
+    ingredients:[
+      {name:"Naked Malt Whisky",amount:700,unit:'מ"ל'},
+      {name:"כורכום (Turmeric)",amount:10,unit:"גרם"},
+      {name:"Laphroaig",amount:100,unit:'מ"ל'},
+    ],
+    steps:[
+      "אוטמים בוואקום: 700מ״ל Naked Malt + 10ג כורכום",
+      "Sous Vide: 65°C, שעה אחת",
+      "מסננים דרך פילטר קפה",
+      "מוסיפים 100מ״ל Laphroaig ומערבבים",
+    ],
+    notes:"Shimmy — פרי-מיקס: 50מ״ל Naked Malt Turmeric + 10מ״ל Laphroaig",
+  },
+  {
+    id:"green-apple-fenugreek", name:"Green Apple Fenugreek", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:400, emoji:"🍏",
+    equipment:["Thermomix"],
+    ingredients:[
+      {name:"מיץ תפוח ירוק",amount:200,unit:"גרם"},
+      {name:"חילבה (Fenugreek) טחונה",amount:10,unit:"גרם"},
+      {name:"סוכר",amount:200,unit:"גרם"},
+    ],
+    steps:[
+      "Thermomix: 55°C, מהירות 2.5, 20 דקות — מיץ תפוח + חילבה",
+      "מסננים דרך Cheese Cloth",
+      "מוסיפים 200ג סוכר",
+      "Thermomix: 55°C, מהירות 2.5, 5 דקות נוספות",
+    ],
+    notes:"Shimmy — סירופ לקוקטייל יחד עם Naked Malt Turmeric",
+  },
+  {
+    id:"buckwheat-vodka", name:"Buckwheat Vodka", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:1000, emoji:"🌾",
+    equipment:["Sous Vide","וואקום"],
+    ingredients:[
+      {name:"וודקה",amount:1000,unit:'מ"ל'},
+      {name:"כוסמת שחורה (שטופה)",amount:100,unit:"גרם"},
+    ],
+    steps:[
+      "שוטפים היטב את הכוסמת",
+      "אוטמים בוואקום: 1L וודקה + 100ג כוסמת",
+      "Sous Vide: 65°C, שעה אחת",
+      "מסננים ומבקבקים",
+    ],
+    notes:"Mimaze — פרי-מיקס: 45מ״ל Buckwheat Vodka + 15מ״ל Italicus",
+  },
+  {
+    id:"clarified-orange-cordial", name:"Clarified Orange Cordial", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:900, emoji:"🍊",
+    equipment:["Fine Mesh"],
+    ingredients:[
+      {name:"מיץ תפוזים",amount:1000,unit:"גרם"},
+      {name:"Agar Agar",amount:4,unit:"גרם"},
+    ],
+    steps:[
+      "מחלקים: 500ג מיץ + 4ג Agar Agar — מביאים לרתיחה, 2 דקות",
+      "מנמיכים אש — מוזגים לאט 500ג מיץ נותרים תוך כדי ערבוב",
+      "מסירים מהאש — בקערת קרח תוך ערבוב מהיר עד קרישה",
+      "מסננים דרך Cloth Bag — ⚠️ לא לסחוט!",
+    ],
+    notes:"Mimaze — ⚠️ אסור לסחוט! הלחץ מעכיר",
+  },
+  {
+    id:"hibiscus-cordial", name:"Hibiscus Cordial", category:"תפריט 2024",
+    unit:'ל"י', baseYield:2.8, emoji:"🌺",
+    equipment:[],
+    ingredients:[
+      {name:"תה היביסקוס",amount:2100,unit:'מ"ל'},
+      {name:"אגבה",amount:1050,unit:"גרם"},
+      {name:"Malic Acid",amount:45,unit:"גרם"},
+      {name:"Vanilla Paste",amount:35,unit:"גרם"},
+      {name:"פולי טונקה",amount:4,unit:"יח'"},
+    ],
+    steps:[
+      "תה היביסקוס: 26ג היביסקוס + 2000ג מים רותחים, 60 שניות, מסננים → 2100מ״ל",
+      "בזמן שהתה חם — מוסיפים: אגבה + Malic Acid + Vanilla Paste + טונקה",
+      "מערבבים ביד עד מסה",
+      "מצננים ומבקבקים",
+    ],
+    notes:"Pink's Margarita — מניב 2.8 ליטר. לערבב כשחם",
+  },
+  {
+    id:"tajin-blend", name:"Tajin Blend", category:"תפריט 2024",
+    unit:"גרם", baseYield:200, emoji:"🌶️",
+    equipment:["מטחנה"],
+    ingredients:[
+      {name:"פלפל פובלאנו",amount:30,unit:"גרם"},
+      {name:"Habanero מיובש",amount:30,unit:"גרם"},
+      {name:"Bird Eye Chili",amount:5,unit:"גרם"},
+      {name:"ליים מיובש",amount:30,unit:"גרם"},
+      {name:"מלח",amount:30,unit:"גרם"},
+      {name:"סוכר",amount:30,unit:"גרם"},
+      {name:"פרחי היביסקוס (גרוס גס)",amount:50,unit:"גרם"},
+    ],
+    steps:[
+      "טוחנים דק: פלפל פובלאנו + Habanero + Bird Eye + ליים מיובש + מלח + סוכר",
+      "גורסים גס את פרחי ההיביסקוס בנפרד",
+      "מערבבים את הכל יחד ומאחסנים בכלי אטום",
+    ],
+    notes:"גרניש לקוקטייל Pink's Margarita — ציפוי שפת הכוס",
+  },
+  {
+    id:"grappa-oregano", name:"Grappa Oregano", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:1000, emoji:"🍃",
+    equipment:["Sous Vide","וואקום"],
+    ingredients:[
+      {name:"גראפה (Grappa)",amount:1000,unit:'מ"ל'},
+      {name:"אורגנו",amount:30,unit:"גרם"},
+    ],
+    steps:[
+      "אוטמים בוואקום: 1L גראפה + 30ג אורגנו",
+      "Sous Vide: 55°C, שעה אחת",
+      "מסננים ומבקבקים",
+    ],
+    notes:"Giorgio — פרי-מיקס: 40מ״ל Grappa Oregano + 20מ״ל Martini Bitter",
+  },
+  {
+    id:"grape-cordial", name:"Grape Cordial", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:400, emoji:"🍇",
+    equipment:["Vitamix"],
+    ingredients:[
+      {name:"ענבים",amount:100,unit:"גרם"},
+      {name:"סוכר",amount:100,unit:"גרם"},
+      {name:"Fake Lime",amount:100,unit:"גרם"},
+    ],
+    steps:[
+      "Vitamix: 100ג ענבים + 100ג סוכר — עד המסה",
+      "מוסיפים 100ג Fake Lime ומערבבים",
+    ],
+    subRecipes:[{
+      name:"Fake Lime",
+      ingredients:[
+        {name:"מים",amount:940,unit:'מ"ל'},
+        {name:"Citric Acid",amount:40,unit:"גרם"},
+        {name:"Malic Acid",amount:20,unit:"גרם"},
+      ],
+      steps:["מערבבים עד המסה מלאה"],
+    }],
+    notes:"Giorgio — 100ג סירופ ענבים + 100ג Fake Lime",
+  },
+  {
+    id:"bay-leaf-gin", name:"Bay Leaf Gin", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:300, emoji:"🍃",
+    equipment:["Sous Vide","וואקום"],
+    ingredients:[
+      {name:"ג'ין",amount:300,unit:'מ"ל'},
+      {name:"פלפל אנגלי",amount:2,unit:"גרם"},
+      {name:"עלי דפנה",amount:3,unit:"יח'"},
+    ],
+    steps:[
+      "אוטמים בוואקום: 300מ״ל ג'ין + 2ג פלפל אנגלי + 3 עלי דפנה",
+      "Sous Vide: 60°C, שעה אחת",
+      "מסננים ומבקבקים",
+    ],
+    notes:"Kimchi Highball — בסיס הג'ין",
+  },
+  {
+    id:"red-cabbage-kimchi", name:"Red Cabbage Kimchi", category:"תפריט 2024",
+    unit:'מ"ל', baseYield:800, emoji:"🥬",
+    equipment:["בלנדר","תסיסה"],
+    ingredients:[
+      {name:"כרוב סגול",amount:1000,unit:"גרם"},
+      {name:"מים",amount:1500,unit:"גרם"},
+      {name:"מלח",amount:30,unit:"גרם"},
+      {name:"שטה (Shata)",amount:30,unit:"גרם"},
+      {name:"סוכר",amount:80,unit:"גרם"},
+      {name:"ג'ינג'ר פרוס",amount:20,unit:"גרם"},
+      {name:"סוכר (לסירופ)",amount:1,unit:"1:1 עם הנוזל"},
+    ],
+    steps:[
+      "בלנד: 1000ג כרוב + 1500ג מים + 30ג מלח + 30ג שטה + 80ג סוכר + 20ג ג'ינג'ר",
+      "תוסס: שבוע שלם בטמפרטורת חדר",
+      "מסננים — שומרים נוזל ומוצק בנפרד",
+      "מערבבים ¾ נוזל + ¼ מים, בלנד ומסננים",
+      "מכינים סירופ 1:1 עם סוכר לפי משקל",
+    ],
+    notes:"⏱ תוסס שבוע — להכין הרבה מראש! Kimchi Highball",
+  },
+
+  /* ══ GENERIC ══ */
+  {
+    id:"honey-syrup", name:"Honey Syrup", category:"גנרי",
+    unit:'מ"ל', baseYield:800, emoji:"🍯",
+    equipment:["Thermomix"],
+    ingredients:[
+      {name:"דבש",amount:600,unit:"גרם"},
+      {name:"מים",amount:200,unit:"גרם"},
+    ],
+    steps:[
+      "מוזגים דבש + מים לתוך Thermomix",
+      "Thermomix: 55°C, מהירות 2.5, 10 דקות",
+      "מצננים לטמפרטורת חדר ומבקבקים",
+    ],
+    notes:"יחס 3:1 דבש למים",
+  },
+  {
+    id:"ginger-syrup", name:"Ginger Syrup", category:"גנרי",
+    unit:'מ"ל', baseYield:600, emoji:"🫚",
+    equipment:["Thermomix"],
+    ingredients:[
+      {name:"מיץ ג'ינג'ר (סחוט טרי)",amount:300,unit:"גרם"},
+      {name:"סוכר",amount:300,unit:"גרם"},
+    ],
+    steps:[
+      "סוחטים ג'ינג'ר טרי לקבלת 300ג מיץ",
+      "Thermomix: 0°C (ללא חימום), מהירות 2.5, 10 דקות",
+      "מסננים ומבקבקים",
+    ],
+    notes:"1:1 סוכר למיץ ג'ינג'ר. ללא חימום — שומר על הטעם",
+  },
+  {
+    id:"orgeat", name:"Orgeat", category:"גנרי",
+    unit:'מ"ל', baseYield:900, emoji:"🌰",
+    equipment:["Vitamix","Thermomix"],
+    ingredients:[
+      {name:"שקדים",amount:500,unit:"גרם"},
+      {name:"מים",amount:500,unit:"גרם"},
+      {name:"סוכר",amount:1,unit:"1:1 עם הנוזל"},
+      {name:"קוניאק",amount:50,unit:'מ"ל'},
+      {name:"אמרטו",amount:30,unit:'מ"ל'},
+    ],
+    steps:[
+      "Vitamix מהירות גבוהה: 500ג שקדים + 500ג מים",
+      "סוחטים דרך Cheese Cloth — שוקלים הנוזל",
+      "1:1 סוכר לנוזל — Thermomix 0°C, מהירות 2.5, 10 דקות",
+      "מוסיפים 50מ״ל קוניאק + 30מ״ל אמרטו",
+      "מבקבקים ומאחסנים בקירור",
+    ],
+  },
+  {
+    id:"vesper-tomato", name:"Vesper Tomato", category:"גנרי",
+    unit:'מ"ל', baseYield:1200, emoji:"🍅",
+    equipment:[],
+    ingredients:[
+      {name:"עגבניות",amount:1000,unit:"גרם"},
+      {name:"Worcestershire",amount:30,unit:"גרם"},
+      {name:"Soy Sauce",amount:39,unit:"גרם"},
+      {name:"Mirin",amount:30,unit:"גרם"},
+      {name:"מיץ לימון",amount:120,unit:"גרם"},
+      {name:"Tabasco",amount:15,unit:"גרם"},
+      {name:"Sriracha",amount:15,unit:"גרם"},
+    ],
+    steps:[
+      "מערבבים את כל המרכיבים יחד",
+      "מוזגים לבקבוק ומאחסנים בקירור",
+    ],
+    notes:"שומר בקירור עד שבוע",
+  },
+  {
+    id:"raspberry-puree", name:"Raspberry Puree", category:"גנרי",
+    unit:'מ"ל', baseYield:1000, emoji:"🫐",
+    equipment:["וואקום"],
+    ingredients:[
+      {name:"פטל",amount:500,unit:"גרם"},
+      {name:"סוכר",amount:500,unit:"גרם"},
+      {name:"Citric Acid",amount:35,unit:"גרם (3.5% מהמשקל הכולל)"},
+    ],
+    steps:[
+      "שוקלים: פטל + סוכר במשקל שווה",
+      "מחשבים 3.5% Citric Acid מהמשקל הכולל",
+      "אוטמים בוואקום: פטל + סוכר + Citric Acid",
+      "24 שעות בקירור",
+      "בלנד לפירה חלק",
+    ],
+    notes:"⏱ 24 שעות מראש",
+  },
+  {
+    id:"cold-brew-coffee", name:"Cold Brew Coffee", category:"גנרי",
+    unit:'מ"ל', baseYield:1400, emoji:"☕",
+    equipment:["וואקום","פילטר קפה"],
+    ingredients:[
+      {name:"קפה טחון",amount:200,unit:"גרם"},
+      {name:"מים קרים",amount:1600,unit:"גרם"},
+    ],
+    steps:[
+      "אוטמים בוואקום: 200ג קפה + 1600ג מים",
+      "24 שעות בקירור",
+      "מסננים דרך פילטר קפה",
+      "מבקבקים ומאחסנים בקירור",
+    ],
+    notes:"⏱ 24 שעות מראש. יחס 1:8",
+  },
+  {
+    id:"coffee-liqueur", name:"Coffee Liqueur", category:"גנרי",
+    unit:'מ"ל', baseYield:900, emoji:"🍶",
+    equipment:["וואקום","פילטר קפה"],
+    ingredients:[
+      {name:"שמרי קפה (Used Coffee)",amount:300,unit:"גרם"},
+      {name:"סוכר",amount:300,unit:"גרם"},
+      {name:"וודקה",amount:300,unit:'מ"ל'},
+    ],
+    steps:[
+      "אוטמים בוואקום: שמרי קפה + סוכר + וודקה ביחס 1:1:1",
+      "24 שעות בקירור",
+      "מסננים דרך פילטר קפה",
+      "מבקבקים",
+    ],
+    notes:"⏱ 24 שעות מראש. שמרי קפה = Used Coffee Grounds",
+  },
+  {
+    id:"gomme", name:"Gomme Syrup", category:"גנרי",
+    unit:'מ"ל', baseYield:420, emoji:"🧴",
+    equipment:["Vitamix","Sous Vide"],
+    ingredients:[
+      {name:"סוכר דמררה",amount:300,unit:"גרם"},
+      {name:"Gum Arabic",amount:18,unit:"גרם"},
+      {name:"מים",amount:150,unit:"גרם"},
+    ],
+    steps:[
+      "Vitamix: 300ג סוכר דמררה + 18ג Gum Arabic — 60 שניות",
+      "מוסיפים 150ג מים — לפחות 2 דקות עד אחיד",
+      "Sous Vide: 62.5°C, שעתיים",
+      "מצננים ומבקבקים",
+    ],
+    notes:"Gum Arabic נותן מרקם קרמי. Sous Vide 62.5°C שעתיים — חובה",
+  },
+  {
+    id:"vodka-citron", name:"Vodka Citron", category:"גנרי",
+    unit:'מ"ל', baseYield:1000, emoji:"🍋",
+    equipment:["Sous Vide","וואקום"],
+    ingredients:[
+      {name:"וודקה",amount:1000,unit:'מ"ל'},
+      {name:"זסט לימון",amount:50,unit:"גרם"},
+    ],
+    steps:[
+      "אוטמים בוואקום: 50ג זסט לימון + 1L וודקה",
+      "Sous Vide: 65°C, שעה אחת",
+      "מסננים ומבקבקים",
+    ],
+  },
+  {
+    id:"pina-rum", name:"Pina Rum", category:"גנרי",
+    unit:'מ"ל', baseYield:1000, emoji:"🍍",
+    equipment:["Sous Vide","וואקום"],
+    ingredients:[
+      {name:"קליפות אננס (שאריות)",amount:1,unit:"קליפה מאננס שלם"},
+      {name:"רום",amount:1000,unit:'מ"ל'},
+    ],
+    steps:[
+      "שומרים קליפות אננס (leftover peel)",
+      "אוטמים בוואקום: קליפות + 1L רום",
+      "Sous Vide: 65°C, שעה אחת",
+      "מסננים ומבקבקים",
+    ],
+    notes:"קליפות של Roundhouse מתאימות מעולה!",
+  },
+];
+
+const CATEGORIES = ["הכל","תפריט 2026","תפריט 2024","גנרי"];
+const EQUIPMENT_OPTIONS = ["Thermomix","Sous Vide","Vitamix","וואקום","Force Carbonate","בלנדר","Fine Mesh","פילטר קפה","פילטר נייר","הקפאה","תסיסה","תנור","מטחנה","Overhead Stirrer"];
+
+/* ─────────────────────────── UTILS ─────────────────────────── */
+function scaleIngredients(ingredients, mult) {
+  return ingredients.map(ing => ({
+    ...ing, amount: Math.round(ing.amount * mult * 10) / 10,
+  }));
+}
+function fmtTime(iso) {
+  return new Date(iso).toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"});
+}
+function groupBy(arr, key) {
+  return arr.reduce((acc, item) => {
+    const k = item[key]; if (!acc[k]) acc[k] = []; acc[k].push(item); return acc;
+  }, {});
+}
+function parseTimer(step) {
+  const h = step.match(/(\d+(?:\.\d+)?)\s*(hour|שעה|שעות)/i);
+  const m = step.match(/(\d+)\s*(min|דקות|דקה)/i);
+  const d = step.match(/24\s*שע/i) || step.match(/(\d+)\s*day/i);
+  const w = step.match(/שבוע/);
+  if (w)  return {label:"שבוע",    seconds:7*24*3600};
+  if (d)  return {label:"24 שעות", seconds:24*3600};
+  if (h)  return {label:`${h[1]} שעות`, seconds:parseFloat(h[1])*3600};
+  if (m)  return {label:`${m[1]} דקות`,  seconds:parseInt(m[1])*60};
+  return null;
+}
+function fmtCountdown(secs) {
+  if (secs >= 3600) {
+    const h = Math.floor(secs/3600), m = Math.floor((secs%3600)/60);
+    return `${h}:${String(m).padStart(2,"0")}:${String(secs%60).padStart(2,"0")}`;
+  }
+  return `${Math.floor(secs/60)}:${String(secs%60).padStart(2,"0")}`;
+}
+function aggregateIngredients(planned) {
+  const totals = {};
+  planned.forEach(({recipe, mult}) => {
+    scaleIngredients(recipe.ingredients, mult).forEach(ing => {
+      const key = `${ing.name}|||${ing.unit}`;
+      if (!totals[key]) totals[key] = {...ing, amount:0};
+      totals[key].amount += ing.amount;
+    });
+  });
+  return Object.values(totals).map(t => ({...t, amount: Math.round(t.amount*10)/10}));
+}
+
+/* ─────────────────────────── HOOK ─────────────────────────── */
+function useWindowWidth() {
+  const [w, setW] = useState(typeof window!=="undefined" ? window.innerWidth : 800);
+  useEffect(() => {
+    const h = () => setW(window.innerWidth);
+    window.addEventListener("resize", h);
+    return () => window.removeEventListener("resize", h);
+  }, []);
+  return w;
+}
+
+/* ─────────────────────────── SHARED STYLES ─────────────────────────── */
+const sCard = {background:C.card, borderRadius:14, border:`1px solid ${C.border}`};
+const sInput = {
+  background:C.card, border:`1px solid ${C.border}`, borderRadius:8,
+  color:C.text, fontSize:15, padding:"10px 14px", outline:"none", width:"100%", direction:"rtl",
+};
+const sGoldBtn = {
+  background:C.gold, color:"#0a0a0f", border:"none", borderRadius:10,
+  padding:"13px 22px", fontWeight:700, fontSize:15, cursor:"pointer",
+  display:"flex", alignItems:"center", justifyContent:"center", gap:8,
+};
+const sIconBtn = {
+  background:"transparent", border:"none", color:C.muted,
+  cursor:"pointer", padding:6, borderRadius:6, display:"flex", alignItems:"center", gap:4,
+};
+
+/* ═══════════════════════════ MAIN APP ═══════════════════════════ */
+export default function BarPrepManager() {
+  const width = useWindowWidth();
+  const isMobile = width < 640;
+
+  const [view,       setView]       = useState("browser");
+  const [selected,   setSelected]   = useState(null);
+  const [batchMult,  setBatchMult]  = useState(1);
+  const [calcMode,   setCalcMode]   = useState("batches");
+  const [desiredOut, setDesiredOut] = useState("");
+  const [prepLog,    setPrepLog]    = useState([]);
+  const [search,     setSearch]     = useState("");
+  const [cat,        setCat]        = useState("הכל");
+  const [eqFilter,   setEqFilter]   = useState([]);
+  const [workerName, setWorkerName] = useState("");
+  const [completedId,setCompletedId]= useState(null);
+  const [expandedSubs,setExpandedSubs] = useState({});
+  const [checkedSteps,setCheckedSteps] = useState({});
+  const [timers,     setTimers]     = useState([]);
+  const [showTimers, setShowTimers] = useState(false);
+  // Planning
+  const [planned,        setPlanned]        = useState([]);
+  const [planView,       setPlanView]       = useState("pick");
+  const [tomorrowTasks,  setTomorrowTasks]  = useState([]);
+  const [showRecipePick, setShowRecipePick] = useState(false);
+  const [subDone,        setSubDone]        = useState({}); // {`${recipeId}-${si}`: true}
+  const [subMults,       setSubMults]       = useState({}); // {`${recipeId}-${si}`: number}
+
+  const todayISO = new Date().toISOString().split("T")[0];
+  const todayHe  = new Date().toLocaleDateString("he-IL",{year:"numeric",month:"long",day:"numeric"});
+
+  // ── localStorage persistence ──
+  // Restore on mount; clear if stored date differs from today
+  useEffect(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem("barPrep") || "{}");
+      if (stored.date === todayISO) {
+        if (stored.prepLog)       setPrepLog(stored.prepLog);
+        if (stored.tomorrowTasks) setTomorrowTasks(stored.tomorrowTasks);
+        if (stored.workerName)    setWorkerName(stored.workerName);
+      } else {
+        localStorage.removeItem("barPrep");
+      }
+    } catch(e) {}
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("barPrep", JSON.stringify({
+        date: todayISO, prepLog, tomorrowTasks, workerName,
+      }));
+    } catch(e) {}
+  }, [prepLog, tomorrowTasks, workerName]);
+
+  // Timer tick + done alert
+  const prevTimers = useRef([]);
+  useEffect(() => {
+    if (!timers.length) return;
+    const interval = setInterval(() => {
+      setTimers(ts => {
+        const updated = ts.map(t => t.paused ? t : {...t, remaining: Math.max(0, t.remaining - 1)});
+        // Detect timers that just hit 0
+        updated.forEach(t => {
+          const prev = prevTimers.current.find(p => p.id === t.id);
+          if (prev && prev.remaining > 0 && t.remaining === 0) {
+            // Vibrate pattern + visual alert handled in TimerPanel
+            if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 600]);
+            setShowTimers(true);
+          }
+        });
+        prevTimers.current = updated;
+        return updated;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [timers.length]);
+
+  const filtered = RECIPES.filter(r => {
+    const q = search.trim().toLowerCase();
+    const mQ = !q || r.name.toLowerCase().includes(q);
+    const mC = cat === "הכל" || r.category === cat;
+    const mE = !eqFilter.length || eqFilter.every(e => r.equipment.includes(e));
+    return mQ && mC && mE;
+  });
+
+  function openRecipe(recipe) {
+    setSelected(recipe);
+    setBatchMult(1); setCalcMode("batches"); setDesiredOut("");
+    setCheckedSteps(prev => ({...prev}));
+    // Reset sub-recipe multipliers for this recipe
+    if (recipe.subRecipes?.length) {
+      setSubMults(prev => {
+        const next = {...prev};
+        recipe.subRecipes.forEach((_, si) => { delete next[`${recipe.id}-${si}`]; });
+        return next;
+      });
+    }
+    setView("detail");
+  }
+  function goBack() {
+    setView("browser"); setBatchMult(1); setCalcMode("batches"); setDesiredOut("");
+  }
+
+  function handleComplete({ effMult, totalYield }) {
+    // ── Detect uncompleted steps → auto-add to tomorrow ──
+    const stepStatuses = selected.steps.map((step, i) => ({
+      step, i, checked: !!checkedSteps[`${selected.id}-${i}`],
+    }));
+    const someChecked   = stepStatuses.some(s => s.checked);
+    const unchecked     = stepStatuses.filter(s => !s.checked);
+    const allChecked    = unchecked.length === 0;
+
+    if (someChecked && !allChecked) {
+      const first = unchecked[0];
+      const label = first.step.length > 70
+        ? first.step.substring(0, 70) + "…"
+        : first.step;
+      setTomorrowTasks(prev => {
+        // avoid duplicates
+        if (prev.some(t => t.recipeId === selected.id && t.isResume)) return prev;
+        return [...prev, {
+          id: Date.now().toString(),
+          text: `להשלים ${selected.name} — המשך משלב ${first.i + 1}: "${label}"`,
+          recipeId: selected.id,
+          isResume: true,
+          remainingSteps: unchecked.map(s => `שלב ${s.i + 1}: ${s.step}`),
+          done: false,
+        }];
+      });
+    }
+
+    const entry = {
+      id: Date.now().toString(),
+      recipeId: selected.id, recipeName: selected.name,
+      category: selected.category, quantity: totalYield,
+      unit: selected.unit, multiplier: effMult,
+      completedAt: new Date().toISOString(), preparedBy: workerName,
+      partial: someChecked && !allChecked,
+    };
+    setPrepLog(p => [...p, entry]);
+    setCompletedId(selected.id);
+    setTimeout(() => { setCompletedId(null); goBack(); }, 1600);
+  }
+
+  function handleSubComplete(recipe, sub, si) {
+    const key = `${recipe.id}-${si}`;
+    if (subDone[key]) return;
+    const sm = subMults[key] || 1;
+    const totalYield = sub.baseYield ? Math.round(sub.baseYield * sm * 10) / 10 : sm;
+    const entry = {
+      id: Date.now().toString(),
+      recipeId: recipe.id, subRecipeIndex: si,
+      recipeName: sub.name,
+      category: recipe.category,
+      quantity: totalYield, unit: sub.unit || "אצווה", multiplier: sm,
+      completedAt: new Date().toISOString(), preparedBy: workerName,
+      isSubRecipe: true, parentName: recipe.name,
+    };
+    setPrepLog(p => [...p, entry]);
+    setSubDone(prev => ({...prev, [key]: true}));
+  }
+
+  function startTimer(label, seconds, stepKey) {
+    setTimers(ts => [...ts, {
+      id: Date.now().toString(), label, duration:seconds,
+      remaining:seconds, paused:false, stepKey,
+    }]);
+    setShowTimers(true);
+  }
+
+  function exportExcel() {
+    const wb = XLSX.utils.book_new();
+    const ws1Data = [
+      ["🍹 דוח הכנות יומי — Bar Prep Manager"],
+      ["תאריך:", todayHe], ["עובד/ת:", workerName||"לא צוין"], [],
+      ["מתכון","קטגוריה","כמות","יחידה","מכפיל","סוג","שעת סיום"],
+      ...prepLog.map(e => [
+        e.recipeName, e.category, e.quantity, e.unit, `×${e.multiplier}`,
+        e.isSubRecipe ? `תת-מתכון (${e.parentName})` : e.partial ? "חלקי" : "מלא",
+        fmtTime(e.completedAt),
+      ]),
+      [],
+      [`סה"כ מתכונים ראשיים: ${prepLog.filter(e=>!e.isSubRecipe).length}`],
+      [`סה"כ תת-מתכונים: ${prepLog.filter(e=>e.isSubRecipe).length}`],
+    ];
+    const ws1 = XLSX.utils.aoa_to_sheet(ws1Data);
+    ws1["!cols"] = [{wch:28},{wch:14},{wch:10},{wch:8},{wch:8},{wch:12}];
+    XLSX.utils.book_append_sheet(wb, ws1, "סיכום יום");
+    const byCat = groupBy(prepLog, "category");
+    const ws2Data = [["קטגוריה","מתכון","כמות","יחידה"]];
+    Object.entries(byCat).forEach(([c,items]) =>
+      items.forEach(item => ws2Data.push([c,item.recipeName,item.quantity,item.unit]))
+    );
+    const ws2 = XLSX.utils.aoa_to_sheet(ws2Data);
+    ws2["!cols"] = [{wch:14},{wch:28},{wch:10},{wch:8}];
+    XLSX.utils.book_append_sheet(wb, ws2, "לפי קטגוריה");
+    // Sheet 3 — Tomorrow's tasks
+    if (tomorrowTasks.length > 0) {
+      const ws3Data = [
+        ["📋 משימות ליום שאחרי"],
+        [],
+        ["משימה", "סטטוס"],
+        ...tomorrowTasks.map(t => [t.text, t.done ? "✅ הושלם" : "⬜ ממתין"]),
+      ];
+      const ws3 = XLSX.utils.aoa_to_sheet(ws3Data);
+      ws3["!cols"] = [{ wch: 40 }, { wch: 14 }];
+      XLSX.utils.book_append_sheet(wb, ws3, "משימות מחר");
+    }
+    XLSX.writeFile(wb, `bar-prep-${todayISO}.xlsx`);
+  }
+
+  /* ── routing ── */
+  if (view==="detail" && selected) return (
+    <RecipeDetail recipe={selected} mult={batchMult} setMult={setBatchMult}
+      calcMode={calcMode} setCalcMode={setCalcMode}
+      desiredOut={desiredOut} setDesiredOut={setDesiredOut}
+      completedId={completedId} expandedSubs={expandedSubs}
+      setExpandedSubs={setExpandedSubs} checkedSteps={checkedSteps}
+      setCheckedSteps={setCheckedSteps} timers={timers}
+      onStartTimer={startTimer} showTimers={showTimers}
+      setShowTimers={setShowTimers} setTimers={setTimers}
+      onBack={goBack} onComplete={handleComplete}
+      onSubComplete={handleSubComplete} subDone={subDone}
+      subMults={subMults} setSubMults={setSubMults}
+      isMobile={isMobile} />
+  );
+  if (view==="summary") return (
+    <DaySummary prepLog={prepLog} todayHe={todayHe} workerName={workerName}
+      setWorkerName={setWorkerName} onBack={()=>setView("browser")}
+      onRemove={id=>setPrepLog(p=>p.filter(e=>e.id!==id))}
+      onExport={exportExcel} isMobile={isMobile}
+      tomorrowTasks={tomorrowTasks} setTomorrowTasks={setTomorrowTasks}
+      showRecipePick={showRecipePick} setShowRecipePick={setShowRecipePick} />
+  );
+  if (view==="planning") return (
+    <DayPlanning planned={planned} setPlanned={setPlanned}
+      planView={planView} setPlanView={setPlanView}
+      onBack={()=>setView("browser")} isMobile={isMobile} />
+  );
+
+  /* ── Browser ── */
+  return (
+    <div dir="rtl" style={{minHeight:"100vh",background:C.bg,color:C.text,fontFamily:"'DM Sans',sans-serif"}}>
+      <style>{FONT+BASE_CSS}</style>
+
+      {/* Header */}
+      <div className="header-pad" style={{
+        padding:"20px 24px", borderBottom:`1px solid ${C.border}`,
+        display:"flex", alignItems:"center", justifyContent:"space-between",
+        position:"sticky", top:0, background:"rgba(10,10,15,0.9)",
+        backdropFilter:"blur(12px)", zIndex:20,
+      }}>
+        <div>
+          <div style={{fontFamily:"'Playfair Display',serif",fontSize:isMobile?18:22,color:C.gold,fontWeight:600}}>
+            🍹 Bar Prep Manager
+          </div>
+          {!isMobile && <div style={{color:C.muted,fontSize:13,marginTop:2}}>{todayHe}</div>}
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          {timers.length>0 && (
+            <button onClick={()=>setShowTimers(v=>!v)} style={{
+              ...sIconBtn, border:`1px solid ${C.border}`, borderRadius:8, padding:"7px 10px",
+              color:C.gold, position:"relative",
+            }}>
+              <Timer size={16}/>
+              <span style={{
+                position:"absolute",top:-5,left:-5,background:C.danger,
+                borderRadius:"50%",width:16,height:16,fontSize:10,
+                display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontWeight:700,
+              }}>{timers.length}</span>
+            </button>
+          )}
+          <button onClick={()=>setView("planning")} style={{
+            ...sIconBtn, border:`1px solid ${C.border}`, borderRadius:8,
+            padding:"7px 12px", color:C.muted, fontSize:13,
+          }}>
+            <CalendarCheck size={15}/>
+            {!isMobile && " תכנון"}
+          </button>
+          <button onClick={()=>setView("summary")} style={{...sGoldBtn, padding:isMobile?"9px 14px":"10px 18px",fontSize:isMobile?13:15}}>
+            <ClipboardList size={15}/>
+            {isMobile ? `(${prepLog.length})` : `סיכום (${prepLog.length})`}
+          </button>
+        </div>
+      </div>
+
+      {/* Search */}
+      <div style={{padding:isMobile?"16px 14px 0":"20px 24px 0"}}>
+        <div style={{position:"relative",marginBottom:12}}>
+          <Search size={16} style={{position:"absolute",right:13,top:"50%",transform:"translateY(-50%)",color:C.muted}}/>
+          <input style={{...sInput,paddingRight:40}} placeholder="חיפוש מתכון..."
+            value={search} onChange={e=>setSearch(e.target.value)}/>
+        </div>
+
+        {/* Category filter */}
+        <div style={{display:"flex",gap:7,flexWrap:"wrap",marginBottom:10}}>
+          {CATEGORIES.map(c => {
+            const cc = c==="הכל" ? null : catColor(c);
+            const active = cat===c;
+            return (
+              <button key={c} onClick={()=>setCat(c)} style={{
+                padding:"5px 14px", borderRadius:20, fontSize:12, fontWeight:600,
+                border:`1px solid ${active?(cc?cc.border:C.goldBorder):C.border}`,
+                background:active?(cc?cc.bg:C.goldDim):"transparent",
+                color:active?(cc?cc.text:C.gold):C.muted, cursor:"pointer",
+              }}>{c}</button>
+            );
+          })}
+        </div>
+
+        {/* Equipment filter */}
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:4}}>
+          <span style={{color:C.dim,fontSize:11,display:"flex",alignItems:"center",gap:4,marginLeft:4}}>
+            <Filter size={11}/> ציוד:
+          </span>
+          {EQUIPMENT_OPTIONS.map(eq => {
+            const active = eqFilter.includes(eq);
+            const col = EQ_COLORS[eq]||C.muted;
+            return (
+              <button key={eq} onClick={()=>setEqFilter(prev=>
+                prev.includes(eq)?prev.filter(x=>x!==eq):[...prev,eq]
+              )} style={{
+                padding:"3px 10px", borderRadius:14, fontSize:11, fontWeight:600,
+                border:`1px solid ${active?col+"80":C.border}`,
+                background:active?col+"18":"transparent",
+                color:active?col:C.dim, cursor:"pointer",
+              }}>{eq}</button>
+            );
+          })}
+          {eqFilter.length>0 && (
+            <button onClick={()=>setEqFilter([])} style={{...sIconBtn,fontSize:11,color:C.danger,padding:"3px 6px"}}>
+              <X size={11}/> נקה
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Grid */}
+      <div className="recipe-grid" style={{
+        padding:isMobile?"14px":"24px",
+        display:"grid",
+        gridTemplateColumns:`repeat(auto-fill,minmax(${isMobile?"100%":"270px"},1fr))`,
+        gap:14,
+      }}>
+        {filtered.map(r => <RecipeCard key={r.id} recipe={r} onClick={()=>openRecipe(r)} isMobile={isMobile}
+          planned={planned} onTogglePlan={recipe=>{
+            setPlanned(prev => prev.some(p=>p.recipe.id===recipe.id)
+              ? prev.filter(p=>p.recipe.id!==recipe.id)
+              : [...prev,{recipe,mult:1}]);
+          }}/>)}
+        {filtered.length===0 && (
+          <div style={{gridColumn:"1/-1",textAlign:"center",padding:"56px 0",color:C.muted}}>
+            <div style={{fontSize:44,marginBottom:12}}>🔍</div>
+            <div>לא נמצאו מתכונים</div>
+          </div>
+        )}
+      </div>
+
+      {/* Floating timer panel */}
+      {showTimers && timers.length>0 && (
+        <TimerPanel timers={timers} setTimers={setTimers} onClose={()=>setShowTimers(false)} isMobile={isMobile}/>
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════ RECIPE CARD ═══════════════════════════ */
+function RecipeCard({recipe, onClick, isMobile, planned, onTogglePlan}) {
+  const [hovered,setHovered] = useState(false);
+  const cc = catColor(recipe.category);
+  const inPlan = planned?.some(p=>p.recipe.id===recipe.id);
+  return (
+    <div onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
+      style={{
+        ...sCard, position:"relative", padding:isMobile?"16px 18px":22,
+        border:`1px solid ${hovered?cc.border:C.border}`,
+        background:hovered?C.cardHover:C.card,
+        transform:hovered&&!isMobile?"translateY(-3px)":"none",
+        boxShadow:hovered&&!isMobile?"0 10px 30px rgba(0,0,0,0.3)":"none",
+        transition:"all 0.2s",
+      }}>
+      {/* Quick plan button */}
+      <button onClick={e=>{e.stopPropagation();onTogglePlan(recipe);}} style={{
+        position:"absolute", top:10, left:10,
+        width:28, height:28, borderRadius:7, border:`1px solid ${inPlan?C.success:C.border}`,
+        background:inPlan?C.success:C.card, cursor:"pointer",
+        display:"flex", alignItems:"center", justifyContent:"center",
+        zIndex:2, transition:"all 0.15s",
+      }} title={inPlan?"הסר מהתכנון":"הוסף לתכנון"}>
+        {inPlan ? <Check size={13} color="#0a0a0f"/> : <Plus size={13} color={C.dim}/>}
+      </button>
+
+      <div onClick={onClick} style={{cursor:"pointer"}}>
+        <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",marginBottom:12}}>
+          <div style={{fontSize:32,marginRight:32}}>{recipe.emoji}</div>
+          <div style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:5}}>
+            <span style={{background:cc.bg,color:cc.text,border:`1px solid ${cc.border}`,
+              borderRadius:12,padding:"2px 9px",fontSize:11,fontWeight:600}}>
+              {recipe.category}
+            </span>
+            {recipe.equipment.length>0 && (
+              <div style={{display:"flex",gap:4,flexWrap:"wrap",justifyContent:"flex-end"}}>
+                {recipe.equipment.slice(0,3).map(eq=>(
+                  <span key={eq} style={{
+                    fontSize:10, padding:"1px 6px", borderRadius:8,
+                    background:(EQ_COLORS[eq]||C.muted)+"18",
+                    color:EQ_COLORS[eq]||C.muted, border:`1px solid ${(EQ_COLORS[eq]||C.muted)}40`,
+                  }}>{eq}</span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        <div style={{fontFamily:"'Playfair Display',serif",fontSize:isMobile?17:19,fontWeight:600,marginBottom:4}}>
+          {recipe.name}
+        </div>
+        <div style={{color:C.muted,fontSize:13}}>
+          {recipe.baseYield} {recipe.unit} · {recipe.ingredients.length} מרכיבים
+        </div>
+        {recipe.notes && (
+          <div style={{color:C.gold,fontSize:11,marginTop:8,opacity:0.7,fontStyle:"italic",lineHeight:1.4}}>
+            {recipe.notes.substring(0,80)}{recipe.notes.length>80?"…":""}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════ RECIPE DETAIL ═══════════════════════════ */
+function RecipeDetail({recipe,mult,setMult,calcMode,setCalcMode,desiredOut,setDesiredOut,
+  completedId,expandedSubs,setExpandedSubs,checkedSteps,setCheckedSteps,
+  timers,onStartTimer,showTimers,setShowTimers,setTimers,
+  onBack,onComplete,onSubComplete,subDone,subMults,setSubMults,isMobile}) {
+
+  const QUICK = [0.5,1,2,3,5];
+  const effMult = calcMode==="output" && desiredOut && parseFloat(desiredOut)>0
+    ? Math.round((parseFloat(desiredOut)/recipe.baseYield)*100)/100 : mult;
+  const scaled     = scaleIngredients(recipe.ingredients, effMult);
+  const totalYield = Math.round(recipe.baseYield * effMult * 10)/10;
+  const isDone     = completedId===recipe.id;
+  const cc         = catColor(recipe.category);
+
+  function toggleStep(idx) {
+    const key = `${recipe.id}-${idx}`;
+    setCheckedSteps(prev=>({...prev,[key]:!prev[key]}));
+  }
+  function isChecked(idx) { return !!checkedSteps[`${recipe.id}-${idx}`]; }
+
+  const doneCount = recipe.steps.filter((_,i)=>isChecked(i)).length;
+  const progress  = Math.round((doneCount/recipe.steps.length)*100);
+
+  return (
+    <div dir="rtl" style={{minHeight:"100vh",background:C.bg,color:C.text,fontFamily:"'DM Sans',sans-serif"}}>
+      <style>{FONT+BASE_CSS}</style>
+
+      {/* Header */}
+      <div className="header-pad" style={{
+        padding:"14px 20px", borderBottom:`1px solid ${C.border}`,
+        display:"flex",alignItems:"center",justifyContent:"space-between",
+        position:"sticky",top:0,background:"rgba(10,10,15,0.92)",backdropFilter:"blur(12px)",zIndex:20,
+      }}>
+        <button style={{...sIconBtn,color:C.muted,fontSize:13,minHeight:44,minWidth:80}} onClick={onBack}>
+          <ChevronLeft size={18}/> חזרה
+        </button>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          {timers.length>0 && (
+            <button onClick={()=>setShowTimers(v=>!v)} style={{
+              ...sIconBtn,border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 10px",color:C.gold,position:"relative",
+            }}>
+              <Timer size={15}/>
+              <span style={{
+                position:"absolute",top:-4,left:-4,background:C.danger,
+                borderRadius:"50%",width:14,height:14,fontSize:9,
+                display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontWeight:700,
+              }}>{timers.length}</span>
+            </button>
+          )}
+          <span style={{background:cc.bg,color:cc.text,border:`1px solid ${cc.border}`,
+            borderRadius:12,padding:"4px 11px",fontSize:12,fontWeight:600}}>
+            {recipe.category}
+          </span>
+        </div>
+      </div>
+
+      <div className="detail-pad" style={{maxWidth:680,margin:"0 auto",padding:isMobile?"16px 14px 80px":"28px 24px 60px"}}>
+
+        {/* Title */}
+        <div style={{marginBottom:22}}>
+          <div style={{fontSize:40,marginBottom:10}}>{recipe.emoji}</div>
+          <h1 style={{fontFamily:"'Playfair Display',serif",fontSize:isMobile?24:30,fontWeight:700,marginBottom:10}}>
+            {recipe.name}
+          </h1>
+          {/* Equipment tags */}
+          {recipe.equipment.length>0 && (
+            <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
+              {recipe.equipment.map(eq=>(
+                <span key={eq} style={{
+                  fontSize:12,padding:"3px 10px",borderRadius:8,
+                  background:(EQ_COLORS[eq]||C.muted)+"20",
+                  color:EQ_COLORS[eq]||C.muted,
+                  border:`1px solid ${(EQ_COLORS[eq]||C.muted)}50`,fontWeight:600,
+                }}>{eq}</span>
+              ))}
+            </div>
+          )}
+          {recipe.notes && (
+            <div style={{color:C.gold,background:C.goldDim,border:`1px solid ${C.goldBorder}`,
+              borderRadius:8,padding:"10px 14px",fontSize:13,lineHeight:1.5}}>
+              {recipe.notes}
+            </div>
+          )}
+        </div>
+
+        {/* Batch Calculator */}
+        <div style={{...sCard,padding:isMobile?18:24,marginBottom:18}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+            <div style={{fontFamily:"'Playfair Display',serif",fontSize:17,color:C.gold}}>כמות הכנה</div>
+            <div style={{display:"flex",background:"#0e0e18",borderRadius:8,border:`1px solid ${C.border}`,overflow:"hidden"}}>
+              {[{key:"batches",label:"בצ'ים"},{key:"output",label:"כמות"}].map(({key,label})=>(
+                <button key={key} onClick={()=>{
+                  setCalcMode(key);
+                  if(key==="batches") setDesiredOut("");
+                  if(key==="output") setDesiredOut(String(Math.round(recipe.baseYield*mult*10)/10));
+                }} style={{padding:"6px 12px",fontSize:12,fontWeight:600,border:"none",
+                  background:calcMode===key?C.gold:"transparent",
+                  color:calcMode===key?"#0a0a0f":C.muted,cursor:"pointer"}}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {calcMode==="batches" ? (
+            <>
+              <div style={{display:"flex",gap:7,marginBottom:14,flexWrap:"wrap"}}>
+                {QUICK.map(q=>(
+                  <button key={q} onClick={()=>setMult(q)} style={{
+                    padding:`${isMobile?"10px":"8px"} 16px`,borderRadius:8,fontWeight:600,fontSize:14,
+                    border:`1px solid ${mult===q?C.gold:C.border}`,
+                    background:mult===q?C.gold:"transparent",
+                    color:mult===q?"#0a0a0f":C.muted,cursor:"pointer",minHeight:44,
+                  }}>×{q}</button>
+                ))}
+              </div>
+              <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:14}}>
+                <button onClick={()=>setMult(m=>Math.max(0.25,Math.round((m-0.25)*4)/4))}
+                  style={{...sIconBtn,border:`1px solid ${C.border}`,borderRadius:8,width:44,height:44,justifyContent:"center",flexShrink:0}}>
+                  <Minus size={16}/>
+                </button>
+                <input type="number" min="0.1" step="0.25" value={mult}
+                  onChange={e=>setMult(Math.max(0.1,parseFloat(e.target.value)||1))}
+                  style={{...sInput,width:80,textAlign:"center",padding:"9px 4px"}}/>
+                <button onClick={()=>setMult(m=>Math.round((m+0.25)*4)/4)}
+                  style={{...sIconBtn,border:`1px solid ${C.border}`,borderRadius:8,width:44,height:44,justifyContent:"center",flexShrink:0}}>
+                  <Plus size={16}/>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{color:C.muted,fontSize:13,marginBottom:10}}>
+                הכנס כמות רצויה ({recipe.unit}):
+              </div>
+              <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:14}}>
+                <button onClick={()=>setDesiredOut(v=>String(Math.max(recipe.baseYield*0.25,parseFloat(v||0)-recipe.baseYield*0.25).toFixed(2)))}
+                  style={{...sIconBtn,border:`1px solid ${C.border}`,borderRadius:8,width:44,height:44,justifyContent:"center",flexShrink:0}}>
+                  <Minus size={16}/>
+                </button>
+                <input type="number" min="0" step={recipe.baseYield*0.25} value={desiredOut}
+                  placeholder={`לדוג' ${recipe.baseYield}`}
+                  onChange={e=>setDesiredOut(e.target.value)}
+                  style={{...sInput,textAlign:"center",padding:"9px 4px"}}/>
+                <span style={{color:C.muted,fontSize:13,flexShrink:0}}>{recipe.unit}</span>
+                <button onClick={()=>setDesiredOut(v=>String((parseFloat(v||0)+recipe.baseYield*0.25).toFixed(2)))}
+                  style={{...sIconBtn,border:`1px solid ${C.border}`,borderRadius:8,width:44,height:44,justifyContent:"center",flexShrink:0}}>
+                  <Plus size={16}/>
+                </button>
+              </div>
+              {desiredOut && parseFloat(desiredOut)>0 && (
+                <div style={{color:C.muted,fontSize:12,textAlign:"center",marginBottom:14}}>מכפיל: ×{effMult}</div>
+              )}
+            </>
+          )}
+
+          <div style={{background:C.goldDim,border:`1px solid ${C.goldBorder}`,borderRadius:10,padding:"13px 16px",textAlign:"center"}}>
+            <span style={{color:C.muted,fontSize:14}}>יוצא: </span>
+            <span style={{color:C.gold,fontWeight:700,fontSize:22}}>{totalYield} {recipe.unit}</span>
+          </div>
+        </div>
+
+        {/* Ingredients */}
+        <div style={{...sCard,padding:isMobile?18:24,marginBottom:18}}>
+          <div style={{fontFamily:"'Playfair Display',serif",fontSize:17,color:C.gold,marginBottom:14}}>מרכיבים</div>
+          {scaled.map((ing,i)=>(
+            <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",
+              padding:"10px 0",borderBottom:i<scaled.length-1?`1px solid ${C.border}`:"none"}}>
+              <span style={{color:C.text,fontSize:15}}>{ing.name}</span>
+              <span style={{color:C.gold,fontWeight:700,fontSize:15}}>{ing.amount} {ing.unit}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Steps — with checklist + timer */}
+        <div style={{...sCard,padding:isMobile?18:24,marginBottom:18}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+            <div style={{fontFamily:"'Playfair Display',serif",fontSize:17,color:C.gold}}>שלבי הכנה</div>
+            <div style={{display:"flex",alignItems:"center",gap:8}}>
+              <div style={{fontSize:12,color:C.muted}}>{doneCount}/{recipe.steps.length}</div>
+              <div style={{width:60,height:5,borderRadius:3,background:C.border,overflow:"hidden"}}>
+                <div style={{width:`${progress}%`,height:"100%",background:C.gold,borderRadius:3,transition:"width 0.3s"}}/>
+              </div>
+            </div>
+          </div>
+          {recipe.steps.map((step,i)=>{
+            const checked   = isChecked(i);
+            const timerInfo = parseTimer(step);
+            return (
+              <div key={i} style={{display:"flex",gap:12,marginBottom:14,opacity:checked?0.45:1,transition:"opacity 0.2s"}}>
+                {/* Checkbox */}
+                <button onClick={()=>toggleStep(i)} style={{
+                  minWidth:28,height:28,borderRadius:8,flexShrink:0,
+                  border:`1px solid ${checked?C.success:C.goldBorder}`,
+                  background:checked?C.success:C.goldDim,
+                  display:"flex",alignItems:"center",justifyContent:"center",
+                  cursor:"pointer",marginTop:1,
+                }}>
+                  {checked ? <Check size={14} color="#0a0a0f"/> :
+                    <span style={{color:C.gold,fontWeight:700,fontSize:11}}>{i+1}</span>}
+                </button>
+                <div style={{flex:1}}>
+                  <div style={{color:C.text,fontSize:14,lineHeight:1.65,
+                    textDecoration:checked?"line-through":"none"}}>
+                    {step}
+                  </div>
+                  {timerInfo && !checked && (
+                    <button onClick={()=>onStartTimer(`${recipe.name} — שלב ${i+1} (${timerInfo.label})`, timerInfo.seconds, `${recipe.id}-${i}`)}
+                      style={{marginTop:6,padding:"4px 10px",borderRadius:6,fontSize:11,fontWeight:600,
+                        border:`1px solid ${C.goldBorder}`,background:C.goldDim,color:C.gold,cursor:"pointer",
+                        display:"flex",alignItems:"center",gap:5}}>
+                      <Timer size={11}/> ⏱ {timerInfo.label}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {doneCount>0 && (
+            <button onClick={()=>{
+              const cleared = {...checkedSteps};
+              recipe.steps.forEach((_,i)=>delete cleared[`${recipe.id}-${i}`]);
+              setCheckedSteps(cleared);
+            }} style={{...sIconBtn,color:C.dim,fontSize:12,marginTop:4}}>
+              <X size={12}/> נקה סימונים
+            </button>
+          )}
+        </div>
+
+        {/* Sub-recipes — each with its own checklist + complete button */}
+        {recipe.subRecipes?.map((sub, si) => {
+          const panelKey  = `${recipe.id}-${si}`;
+          const isOpen    = expandedSubs[panelKey];
+          const isSubDone = !!subDone[panelKey];
+          const sm        = subMults[panelKey] || 1;
+          const setSmVal  = (v) => setSubMults(prev => ({...prev, [panelKey]: Math.max(0.5, Math.round(v*2)/2)}));
+          const subTotalYield = sub.baseYield ? Math.round(sub.baseYield * sm * 10) / 10 : sm;
+
+          // sub-step keys: `sub-${recipe.id}-${si}-${stepIdx}`
+          const subStepKey  = (i) => `sub-${recipe.id}-${si}-${i}`;
+          const subChecked  = (i) => !!checkedSteps[subStepKey(i)];
+          const toggleSub   = (i) => {
+            const k = subStepKey(i);
+            setCheckedSteps(prev => ({...prev, [k]: !prev[k]}));
+          };
+          const subDoneCount = sub.steps
+            ? sub.steps.filter((_, i) => subChecked(i)).length : 0;
+          const subProgress  = sub.steps
+            ? Math.round((subDoneCount / sub.steps.length) * 100) : 0;
+
+          return (
+            <div key={si} style={{
+              ...sCard, marginBottom:14, overflow:"hidden",
+              border: `1px solid ${isSubDone ? C.success+"60" : C.border}`,
+            }}>
+              {/* Header row */}
+              <div style={{display:"flex",alignItems:"center"}}>
+                <button onClick={()=>setExpandedSubs(p=>({...p,[panelKey]:!isOpen}))} style={{
+                  flex:1, padding:isMobile?"13px 16px":"15px 22px",
+                  background:"transparent", border:"none",
+                  display:"flex", alignItems:"center", justifyContent:"space-between", cursor:"pointer",
+                }}>
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <span style={{fontFamily:"'Playfair Display',serif",fontSize:15,
+                      color:isSubDone?C.success:C.gold}}>
+                      {isSubDone?"✅":"🧪"} {sub.name}
+                    </span>
+                    {!isSubDone && sub.steps && subDoneCount>0 && (
+                      <span style={{fontSize:11,color:C.muted}}>
+                        {subDoneCount}/{sub.steps.length}
+                      </span>
+                    )}
+                  </div>
+                  {isOpen ? <ChevronUp size={16} color={C.muted}/> : <ChevronDown size={16} color={C.muted}/>}
+                </button>
+                {/* Quick quantity + complete (collapsed) */}
+                {!isOpen && !isSubDone && (
+                  <div style={{display:"flex",alignItems:"center",gap:6,marginLeft:8,marginRight:12,flexShrink:0}}>
+                    <div style={{display:"flex",alignItems:"center",gap:4,
+                      border:`1px solid ${C.border}`,borderRadius:8,overflow:"hidden"}}>
+                      <button onClick={e=>{e.stopPropagation();setSmVal(sm-0.5);}}
+                        style={{width:26,height:26,background:"transparent",border:"none",color:C.muted,fontSize:16,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>
+                        <Minus size={11}/>
+                      </button>
+                      <span style={{fontSize:12,color:C.gold,fontWeight:700,minWidth:20,textAlign:"center"}}>{sm}</span>
+                      <button onClick={e=>{e.stopPropagation();setSmVal(sm+0.5);}}
+                        style={{width:26,height:26,background:"transparent",border:"none",color:C.muted,fontSize:16,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>
+                        <Plus size={11}/>
+                      </button>
+                    </div>
+                    <button onClick={()=>onSubComplete(recipe,sub,si)} style={{
+                      padding:"5px 10px", borderRadius:8, fontSize:12, fontWeight:700,
+                      background:C.goldDim, border:`1px solid ${C.goldBorder}`,
+                      color:C.gold, cursor:"pointer",
+                      display:"flex", alignItems:"center", gap:4,
+                    }}>
+                      <CheckCircle size={13}/> סמן
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Progress bar (when some steps checked) */}
+              {!isSubDone && sub.steps && subDoneCount>0 && (
+                <div style={{height:3,background:C.border,margin:"0 0 0 0"}}>
+                  <div style={{width:`${subProgress}%`,height:"100%",background:C.gold,transition:"width 0.3s"}}/>
+                </div>
+              )}
+
+              {isOpen && (
+                <div style={{padding:`0 ${isMobile?16:22}px ${isMobile?16:22}px`,borderTop:`1px solid ${C.border}`}}>
+
+                  {/* Sub-recipe quantity control */}
+                  {!isSubDone && (
+                    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+                      paddingTop:14,marginBottom:14,
+                      background:C.goldDim,borderRadius:10,padding:"10px 14px",border:`1px solid ${C.goldBorder}`}}>
+                      <span style={{fontSize:13,color:C.muted,fontWeight:500}}>כמות אצוות</span>
+                      <div style={{display:"flex",alignItems:"center",gap:10}}>
+                        <button onClick={()=>setSmVal(sm-0.5)} style={{
+                          width:30,height:30,borderRadius:8,border:`1px solid ${C.goldBorder}`,
+                          background:"transparent",color:C.gold,cursor:"pointer",fontSize:18,
+                          display:"flex",alignItems:"center",justifyContent:"center"}}>
+                          <Minus size={13}/>
+                        </button>
+                        <span style={{fontSize:18,fontWeight:700,color:C.gold,minWidth:28,textAlign:"center"}}>{sm}</span>
+                        <button onClick={()=>setSmVal(sm+0.5)} style={{
+                          width:30,height:30,borderRadius:8,border:`1px solid ${C.goldBorder}`,
+                          background:"transparent",color:C.gold,cursor:"pointer",fontSize:18,
+                          display:"flex",alignItems:"center",justifyContent:"center"}}>
+                          <Plus size={13}/>
+                        </button>
+                        {sub.baseYield && (
+                          <span style={{fontSize:12,color:C.muted,marginRight:4}}>
+                            → {subTotalYield} {sub.unit||""}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Ingredients */}
+                  <div style={{paddingTop:4,marginBottom:8,color:C.muted,fontSize:10,
+                    fontWeight:600,textTransform:"uppercase",letterSpacing:1.2}}>מרכיבים</div>
+                  {scaleIngredients(sub.ingredients, sm).map((ing,i)=>(
+                    <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",
+                      borderBottom:i<sub.ingredients.length-1?`1px solid ${C.border}`:"none",fontSize:14}}>
+                      <span style={{color:C.text}}>{ing.name}</span>
+                      <span style={{color:C.gold,fontWeight:600}}>{ing.amount} {ing.unit}</span>
+                    </div>
+                  ))}
+
+                  {/* Steps with checklist */}
+                  {sub.steps && !isSubDone && <>
+                    <div style={{marginTop:16,marginBottom:10,display:"flex",
+                      justifyContent:"space-between",alignItems:"center"}}>
+                      <div style={{color:C.muted,fontSize:10,fontWeight:600,
+                        textTransform:"uppercase",letterSpacing:1.2}}>שלבים</div>
+                      <div style={{display:"flex",alignItems:"center",gap:8}}>
+                        <span style={{fontSize:11,color:C.muted}}>{subDoneCount}/{sub.steps.length}</span>
+                        <div style={{width:50,height:4,borderRadius:2,background:C.border,overflow:"hidden"}}>
+                          <div style={{width:`${subProgress}%`,height:"100%",background:C.gold,borderRadius:2}}/>
+                        </div>
+                      </div>
+                    </div>
+                    {sub.steps.map((step,i)=>{
+                      const chk = subChecked(i);
+                      const ti  = parseTimer(step);
+                      return (
+                        <div key={i} style={{display:"flex",gap:10,marginBottom:12,opacity:chk?0.45:1,transition:"opacity 0.2s"}}>
+                          <button onClick={()=>toggleSub(i)} style={{
+                            minWidth:26,height:26,borderRadius:7,flexShrink:0,
+                            border:`1px solid ${chk?C.success:C.goldBorder}`,
+                            background:chk?C.success:C.goldDim,
+                            display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",marginTop:1,
+                          }}>
+                            {chk ? <Check size={13} color="#0a0a0f"/>
+                              : <span style={{color:C.gold,fontWeight:700,fontSize:10}}>{i+1}</span>}
+                          </button>
+                          <div style={{flex:1}}>
+                            <div style={{color:C.text,fontSize:14,lineHeight:1.6,
+                              textDecoration:chk?"line-through":"none"}}>
+                              {step}
+                            </div>
+                            {ti && !chk && (
+                              <button onClick={()=>onStartTimer(`${sub.name} — שלב ${i+1} (${ti.label})`,ti.seconds,subStepKey(i))}
+                                style={{marginTop:5,padding:"3px 9px",borderRadius:6,fontSize:11,fontWeight:600,
+                                  border:`1px solid ${C.goldBorder}`,background:C.goldDim,color:C.gold,
+                                  cursor:"pointer",display:"flex",alignItems:"center",gap:5}}>
+                                <Timer size={10}/> ⏱ {ti.label}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </>}
+
+                  {/* Sub-recipe complete button */}
+                  {!isSubDone ? (
+                    <button onClick={()=>onSubComplete(recipe,sub,si)} style={{
+                      ...sGoldBtn, width:"100%", marginTop:14, padding:"12px", fontSize:14,
+                    }}>
+                      <CheckCircle size={16}/> סמן "{sub.name}" כהוכן — {subTotalYield} {sub.unit||"אצווה"}
+                    </button>
+                  ) : (
+                    <div style={{marginTop:14,padding:"10px 14px",borderRadius:8,
+                      background:`${C.success}18`,border:`1px solid ${C.success}50`,
+                      color:C.success,fontSize:13,fontWeight:600,textAlign:"center"}}>
+                      ✅ {sub.name} הושלם ונרשם ביומן
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Complete button */}
+        {/* Main complete button (inline, shown when not mobile) */}
+        {!isMobile && (
+          <button onClick={()=>onComplete({effMult,totalYield})} disabled={isDone} style={{
+            ...sGoldBtn, width:"100%", padding:"16px", fontSize:16,
+            background:isDone?C.success:C.gold, transition:"background 0.3s", gap:10, minHeight:52,
+          }}>
+            {isDone ? <><CheckCircle size={20}/>הוכן בהצלחה! ✓</> : <>סמן כהוכן — {totalYield} {recipe.unit}</>}
+          </button>
+        )}
+      </div>
+
+      {/* Floating complete button — mobile only */}
+      {isMobile && (
+        <div style={{position:"fixed",bottom:0,left:0,right:0,zIndex:40,
+          padding:"12px 16px",background:"rgba(10,10,15,0.96)",backdropFilter:"blur(10px)",
+          borderTop:`1px solid ${C.border}`}}>
+          <button onClick={()=>onComplete({effMult,totalYield})} disabled={isDone} style={{
+            ...sGoldBtn, width:"100%", padding:"15px", fontSize:16,
+            background:isDone?C.success:C.gold, transition:"background 0.3s", gap:10,
+          }}>
+            {isDone ? <><CheckCircle size={20}/>הוכן בהצלחה! ✓</> : <>סמן כהוכן — {totalYield} {recipe.unit}</>}
+          </button>
+        </div>
+      )}
+
+      {showTimers && timers.length>0 && (
+        <TimerPanel timers={timers} setTimers={setTimers} onClose={()=>setShowTimers(false)} isMobile={isMobile}/>
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════ TIMER PANEL ═══════════════════════════ */
+function TimerPanel({timers, setTimers, onClose, isMobile}) {
+  function removeTimer(id) { setTimers(ts=>ts.filter(t=>t.id!==id)); }
+  function togglePause(id) { setTimers(ts=>ts.map(t=>t.id===id?{...t,paused:!t.paused}:t)); }
+  function resetTimer(id)  { setTimers(ts=>ts.map(t=>t.id===id?{...t,remaining:t.duration,paused:false}:t)); }
+
+  return (
+    <div style={{
+      position:"fixed", bottom:isMobile?70:24, left:isMobile?8:24,
+      background:"#12121a", border:`1px solid ${C.border}`,
+      borderRadius:14, padding:16, zIndex:50,
+      boxShadow:"0 16px 48px rgba(0,0,0,0.6)",
+      width:isMobile?"calc(100% - 16px)":320,
+    }}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+        <div style={{display:"flex",alignItems:"center",gap:6,color:C.gold,fontWeight:700,fontSize:14}}>
+          <Timer size={15}/> טיימרים פעילים
+        </div>
+        <button onClick={onClose} style={{...sIconBtn}}><X size={15}/></button>
+      </div>
+      {timers.map(t=>{
+        const pct = Math.round((t.remaining/t.duration)*100);
+        const done = t.remaining===0;
+        return (
+          <div key={t.id} style={{marginBottom:12,padding:"10px 12px",background:C.card,borderRadius:10,
+            border:`1px solid ${done?C.success:C.border}`}}>
+            <div style={{fontSize:12,color:C.muted,marginBottom:4,lineHeight:1.4}}>{t.label}</div>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
+              <span style={{fontFamily:"monospace",fontSize:20,fontWeight:700,color:done?C.success:C.text}}>
+                {done?"✅ הושלם!":fmtCountdown(t.remaining)}
+              </span>
+              <div style={{display:"flex",gap:4}}>
+                {!done && (
+                  <button onClick={()=>togglePause(t.id)} style={{...sIconBtn,border:`1px solid ${C.border}`,borderRadius:6,padding:"4px 8px",fontSize:11}}>
+                    {t.paused?"▶":"⏸"}
+                  </button>
+                )}
+                <button onClick={()=>resetTimer(t.id)} style={{...sIconBtn,border:`1px solid ${C.border}`,borderRadius:6,padding:"4px 8px",fontSize:11}}>↺</button>
+                <button onClick={()=>removeTimer(t.id)} style={{...sIconBtn,color:C.danger,padding:"4px 8px"}}><X size={12}/></button>
+              </div>
+            </div>
+            <div style={{height:4,background:C.border,borderRadius:2,overflow:"hidden"}}>
+              <div style={{width:`${pct}%`,height:"100%",borderRadius:2,transition:"width 1s linear",
+                background:done?C.success:pct<20?C.danger:C.gold}}/>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ═══════════════════════════ DAY PLANNING ═══════════════════════════ */
+function DayPlanning({planned, setPlanned, planView, setPlanView, onBack, isMobile}) {
+  const [search, setSearch] = useState("");
+  const [cat,    setCat]    = useState("הכל");
+
+  const filtered = RECIPES.filter(r => {
+    const q = search.trim().toLowerCase();
+    return (!q||r.name.toLowerCase().includes(q)) && (cat==="הכל"||r.category===cat);
+  });
+
+  function isPlanked(id) { return planned.some(p=>p.recipe.id===id); }
+  function getMult(id)   { return (planned.find(p=>p.recipe.id===id)||{mult:1}).mult; }
+
+  function togglePlan(recipe) {
+    setPlanned(prev => isPlanked(recipe.id)
+      ? prev.filter(p=>p.recipe.id!==recipe.id)
+      : [...prev, {recipe, mult:1}]
+    );
+  }
+  function updateMult(id, mult) {
+    setPlanned(prev=>prev.map(p=>p.recipe.id===id?{...p,mult:Math.max(0.25,mult)}:p));
+  }
+
+  const ingredients = aggregateIngredients(planned);
+
+  return (
+    <div dir="rtl" style={{minHeight:"100vh",background:C.bg,color:C.text,fontFamily:"'DM Sans',sans-serif"}}>
+      <style>{FONT+BASE_CSS}</style>
+
+      <div className="header-pad" style={{
+        padding:"14px 20px",borderBottom:`1px solid ${C.border}`,
+        display:"flex",alignItems:"center",justifyContent:"space-between",
+        position:"sticky",top:0,background:"rgba(10,10,15,0.92)",backdropFilter:"blur(12px)",zIndex:20,
+      }}>
+        <button style={{...sIconBtn,color:C.muted,fontSize:13,minHeight:44,minWidth:80}} onClick={onBack}>
+          <ChevronLeft size={18}/> חזרה
+        </button>
+        <div style={{fontFamily:"'Playfair Display',serif",fontSize:18,color:C.gold,fontWeight:600}}>
+          📋 תכנון יום הכנות
+        </div>
+        {/* View toggle */}
+        <div style={{display:"flex",background:"#0e0e18",borderRadius:8,border:`1px solid ${C.border}`,overflow:"hidden"}}>
+          {[{k:"pick",l:"בחירה"},{k:"ingredients",l:"מצרכים"}].map(({k,l})=>(
+            <button key={k} onClick={()=>setPlanView(k)} style={{
+              padding:"6px 12px",fontSize:12,fontWeight:600,border:"none",
+              background:planView===k?C.gold:"transparent",
+              color:planView===k?"#0a0a0f":C.muted,cursor:"pointer",
+            }}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="summary-pad" style={{maxWidth:700,margin:"0 auto",padding:isMobile?"16px 14px 80px":"24px 24px 60px"}}>
+
+        {planView==="pick" && <>
+          {/* Search + filter */}
+          <div style={{position:"relative",marginBottom:12}}>
+            <Search size={15} style={{position:"absolute",right:12,top:"50%",transform:"translateY(-50%)",color:C.muted}}/>
+            <input style={{...sInput,paddingRight:38}} placeholder="חיפוש..." value={search} onChange={e=>setSearch(e.target.value)}/>
+          </div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:16}}>
+            {CATEGORIES.map(c=>{
+              const cc=c==="הכל"?null:catColor(c); const active=cat===c;
+              return <button key={c} onClick={()=>setCat(c)} style={{
+                padding:"5px 12px",borderRadius:20,fontSize:11,fontWeight:600,
+                border:`1px solid ${active?(cc?cc.border:C.goldBorder):C.border}`,
+                background:active?(cc?cc.bg:C.goldDim):"transparent",
+                color:active?(cc?cc.text:C.gold):C.muted,cursor:"pointer",
+              }}>{c}</button>;
+            })}
+          </div>
+
+          {/* Planned counter */}
+          {planned.length>0 && (
+            <div style={{...sCard,padding:"12px 16px",marginBottom:14,
+              display:"flex",justifyContent:"space-between",alignItems:"center",
+              background:C.goldDim,border:`1px solid ${C.goldBorder}`}}>
+              <span style={{color:C.muted,fontSize:14}}>{planned.length} הכנות מתוכננות</span>
+              <button onClick={()=>setPlanned([])} style={{...sIconBtn,color:C.danger,fontSize:12}}>
+                <X size={12}/> נקה הכל
+              </button>
+            </div>
+          )}
+
+          {/* Recipe list */}
+          {filtered.map(recipe=>{
+            const inPlan = isPlanked(recipe.id);
+            const pMult  = getMult(recipe.id);
+            const cc     = catColor(recipe.category);
+            return (
+              <div key={recipe.id} style={{...sCard,padding:"14px 16px",marginBottom:10,
+                border:`1px solid ${inPlan?cc.border:C.border}`,
+                background:inPlan?cc.bg:C.card,transition:"all 0.15s"}}>
+                <div style={{display:"flex",alignItems:"center",gap:12}}>
+                  <button onClick={()=>togglePlan(recipe)} style={{
+                    minWidth:32,height:32,borderRadius:8,flexShrink:0,
+                    border:`1px solid ${inPlan?C.success:C.border}`,
+                    background:inPlan?C.success:C.card,cursor:"pointer",
+                    display:"flex",alignItems:"center",justifyContent:"center",
+                  }}>
+                    {inPlan?<Check size={16} color="#0a0a0f"/>:<Plus size={14} color={C.muted}/>}
+                  </button>
+                  <div style={{flex:1}}>
+                    <div style={{fontWeight:600,fontSize:15}}>{recipe.emoji} {recipe.name}</div>
+                    <div style={{color:C.muted,fontSize:12}}>
+                      {recipe.baseYield} {recipe.unit} · <span style={{color:cc.text}}>{recipe.category}</span>
+                    </div>
+                  </div>
+                  {inPlan && (
+                    <div style={{display:"flex",alignItems:"center",gap:6}}>
+                      <button onClick={()=>updateMult(recipe.id,Math.round((pMult-0.25)*4)/4)}
+                        style={{...sIconBtn,border:`1px solid ${C.border}`,borderRadius:6,width:30,height:30,justifyContent:"center"}}>
+                        <Minus size={12}/>
+                      </button>
+                      <span style={{color:C.gold,fontWeight:700,minWidth:24,textAlign:"center",fontSize:14}}>×{pMult}</span>
+                      <button onClick={()=>updateMult(recipe.id,Math.round((pMult+0.25)*4)/4)}
+                        style={{...sIconBtn,border:`1px solid ${C.border}`,borderRadius:6,width:30,height:30,justifyContent:"center"}}>
+                        <Plus size={12}/>
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {inPlan && (
+                  <div style={{marginTop:8,fontSize:12,color:C.muted,paddingRight:44}}>
+                    יוצא: <span style={{color:C.gold,fontWeight:600}}>
+                      {Math.round(recipe.baseYield*pMult*10)/10} {recipe.unit}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </>}
+
+        {planView==="ingredients" && <>
+          <div style={{fontFamily:"'Playfair Display',serif",fontSize:20,color:C.text,marginBottom:6}}>
+            🛒 רשימת מצרכים
+          </div>
+          <div style={{color:C.muted,fontSize:13,marginBottom:18}}>
+            מצטבר מ-{planned.length} הכנות מתוכננות
+          </div>
+
+          {planned.length===0 ? (
+            <div style={{...sCard,padding:"48px 24px",textAlign:"center",color:C.muted}}>
+              <div style={{fontSize:40,marginBottom:12}}>🛒</div>
+              <div>בחר הכנות בלשונית "בחירה" כדי לראות מצרכים</div>
+            </div>
+          ) : (
+            <>
+              {/* Planned summary */}
+              <div style={{...sCard,padding:16,marginBottom:16}}>
+                <div style={{color:C.muted,fontSize:11,fontWeight:600,textTransform:"uppercase",letterSpacing:1,marginBottom:10}}>
+                  הכנות מתוכננות
+                </div>
+                {planned.map(({recipe,mult})=>(
+                  <div key={recipe.id} style={{display:"flex",justifyContent:"space-between",
+                    padding:"7px 0",borderBottom:`1px solid ${C.border}`,fontSize:14}}>
+                    <span>{recipe.emoji} {recipe.name}</span>
+                    <span style={{color:C.gold,fontWeight:600}}>
+                      ×{mult} = {Math.round(recipe.baseYield*mult*10)/10} {recipe.unit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Aggregated ingredients */}
+              <div style={{...sCard,padding:16}}>
+                <div style={{color:C.muted,fontSize:11,fontWeight:600,textTransform:"uppercase",letterSpacing:1,marginBottom:10}}>
+                  כל המצרכים ({ingredients.length} פריטים)
+                </div>
+                {ingredients.map((ing,i)=>(
+                  <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",
+                    padding:"9px 0",borderBottom:i<ingredients.length-1?`1px solid ${C.border}`:"none",fontSize:14}}>
+                    <span style={{color:C.text}}>{ing.name}</span>
+                    <span style={{color:C.gold,fontWeight:700}}>{ing.amount} {ing.unit}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Export shopping list */}
+              <button onClick={()=>{
+                const wb = XLSX.utils.book_new();
+                const ws = XLSX.utils.aoa_to_sheet([
+                  ["🛒 רשימת מצרכים — Bar Prep"],
+                  ["תאריך:", new Date().toLocaleDateString("he-IL")], [],
+                  ["הכנות:"],
+                  ...planned.map(({recipe,mult})=>[recipe.name,`×${mult}`,`${Math.round(recipe.baseYield*mult*10)/10} ${recipe.unit}`]),
+                  [], ["מצרכים:","",""],
+                  ["פריט","כמות","יחידה"],
+                  ...ingredients.map(ing=>[ing.name,ing.amount,ing.unit]),
+                ]);
+                ws["!cols"]=[{wch:30},{wch:12},{wch:10}];
+                XLSX.utils.book_append_sheet(wb,ws,"מצרכים");
+                XLSX.writeFile(wb,`shopping-list-${new Date().toISOString().split("T")[0]}.xlsx`);
+              }} style={{...sGoldBtn,width:"100%",marginTop:20,padding:"14px",fontSize:15}}>
+                <Download size={18}/> הורד רשימת קניות Excel
+              </button>
+            </>
+          )}
+        </>}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════ DAY SUMMARY ═══════════════════════════ */
+function DaySummary({prepLog,todayHe,workerName,setWorkerName,onBack,onRemove,onExport,
+  isMobile,tomorrowTasks,setTomorrowTasks,showRecipePick,setShowRecipePick}) {
+
+  const [freeText,      setFreeText]      = useState("");
+  const [recipeSearch,  setRecipeSearch]  = useState("");
+  const [waCopied,      setWaCopied]      = useState(false);
+
+  function generateWhatsApp() {
+    const lines = [];
+    lines.push(`🍹 *סיכום יום הכנות — ${todayHe}*`);
+    if (workerName) lines.push(`👷 עובד/ת: *${workerName}*`);
+    lines.push("");
+
+    if (prepLog.length > 0) {
+      lines.push(`✅ *מה הכנינו היום (${prepLog.length} פריטים):*`);
+      // Group by category
+      const byCat = {};
+      prepLog.forEach(e => {
+        if (!byCat[e.category]) byCat[e.category] = [];
+        byCat[e.category].push(e);
+      });
+      const catEmoji = {"תפריט 2026":"🌟","תפריט 2024":"📖","גנרי":"🧪"};
+      Object.entries(byCat).forEach(([cat, items]) => {
+        lines.push(`\n${catEmoji[cat]||"🔹"} *${cat}*`);
+        items.forEach(e => {
+          const qty = e.quantity && e.unit ? ` — ${e.quantity} ${e.unit}` : "";
+          const mult = e.multiplier && e.multiplier !== 1 ? ` ×${e.multiplier}` : "";
+          const partial = e.partial ? " _(חלקי)_" : "";
+          const sub = e.isSubRecipe ? ` _(חלק מ-${e.parentName})_` : "";
+          lines.push(`  • ${e.recipeName}${qty}${mult}${partial}${sub}`);
+        });
+      });
+    } else {
+      lines.push("_אין פריטים מוכנים להיום_");
+    }
+
+    if (tomorrowTasks.length > 0) {
+      const open = tomorrowTasks.filter(t => !t.done);
+      const done = tomorrowTasks.filter(t => t.done);
+      lines.push("");
+      lines.push(`📋 *משימות למחר (${open.length} פתוחות):*`);
+      open.forEach(t  => lines.push(`  ⬜ ${t.text}`));
+      if (done.length > 0) {
+        lines.push(`\n✔️ *כבר טופל:*`);
+        done.forEach(t => lines.push(`  ✅ ${t.text}`));
+      }
+    }
+
+    lines.push("");
+    lines.push(`_נשלח מ-Bar Prep Manager_ 🍸`);
+    return lines.join("\n");
+  }
+
+  function copyWhatsApp() {
+    const text = generateWhatsApp();
+    navigator.clipboard.writeText(text).then(() => {
+      setWaCopied(true);
+      setTimeout(() => setWaCopied(false), 2500);
+    }).catch(() => {
+      // fallback: show text in prompt
+      window.prompt("העתק את הטקסט:", text);
+    });
+  }
+
+  // Smart suggestions: recipes with ⏱ in notes, not done today
+  const suggestions = RECIPES.filter(r =>
+    r.notes && r.notes.includes("⏱") &&
+    !prepLog.some(e => e.recipeId === r.id) &&
+    !tomorrowTasks.some(t => t.recipeId === r.id)
+  );
+
+  function addTask(text, recipeId = null) {
+    if (!text.trim()) return;
+    setTomorrowTasks(prev => [...prev, {
+      id: Date.now().toString() + Math.random(),
+      text: text.trim(),
+      recipeId,
+      done: false,
+    }]);
+  }
+
+  function toggleDone(id) {
+    setTomorrowTasks(prev => prev.map(t => t.id === id ? {...t, done: !t.done} : t));
+  }
+
+  function removeTask(id) {
+    setTomorrowTasks(prev => prev.filter(t => t.id !== id));
+  }
+
+  const filteredRecipes = RECIPES.filter(r => {
+    const q = recipeSearch.trim().toLowerCase();
+    return !q || r.name.toLowerCase().includes(q);
+  }).filter(r => !tomorrowTasks.some(t => t.recipeId === r.id));
+
+  return (
+    <div dir="rtl" style={{minHeight:"100vh",background:C.bg,color:C.text,fontFamily:"'DM Sans',sans-serif"}}>
+      <style>{FONT+BASE_CSS}</style>
+
+      {/* Header */}
+      <div className="header-pad" style={{
+        padding:"14px 20px",borderBottom:`1px solid ${C.border}`,
+        display:"flex",alignItems:"center",justifyContent:"space-between",
+        position:"sticky",top:0,background:"rgba(10,10,15,0.92)",backdropFilter:"blur(12px)",zIndex:20,
+      }}>
+        <button style={{...sIconBtn,color:C.muted,fontSize:13,minHeight:44,minWidth:80}} onClick={onBack}>
+          <ChevronLeft size={18}/> חזרה
+        </button>
+        <div style={{fontFamily:"'Playfair Display',serif",fontSize:18,color:C.gold,fontWeight:600}}>
+          סיכום יום
+        </div>
+      </div>
+
+      <div className="summary-pad" style={{maxWidth:700,margin:"0 auto",padding:isMobile?"16px 14px 100px":"24px 24px 60px"}}>
+
+        {/* Date + worker */}
+        <div style={{...sCard,padding:18,marginBottom:20}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <span style={{fontFamily:"'Playfair Display',serif",fontSize:16}}>{todayHe}</span>
+            <span style={{background:C.goldDim,color:C.gold,borderRadius:20,padding:"3px 12px",fontSize:13,fontWeight:600}}>
+              {prepLog.length} פריטים
+            </span>
+          </div>
+          <label style={{display:"block",color:C.muted,fontSize:11,marginBottom:6,fontWeight:600,textTransform:"uppercase",letterSpacing:1}}>
+            שם עובד/ת
+          </label>
+          <input style={sInput} placeholder="הכנס שם..." value={workerName} onChange={e=>setWorkerName(e.target.value)}/>
+        </div>
+
+        {/* ── Prep log ── */}
+        {prepLog.length===0 ? (
+          <div style={{...sCard,padding:"44px 24px",textAlign:"center",color:C.muted,marginBottom:24}}>
+            <div style={{fontSize:40,marginBottom:10}}>📋</div>
+            <div>טרם נוספו הכנות להיום</div>
+          </div>
+        ) : (
+          <>
+            {/* Group entries: main recipes then sub-recipes */}
+            {[{label:"מתכונים ראשיים",items:prepLog.filter(e=>!e.isSubRecipe)},
+              {label:"תת-מתכונים",items:prepLog.filter(e=>e.isSubRecipe)}]
+              .filter(g=>g.items.length>0)
+              .map(group=>(
+              <div key={group.label}>
+                {prepLog.some(e=>e.isSubRecipe) && (
+                  <div style={{fontSize:11,fontWeight:700,textTransform:"uppercase",
+                    letterSpacing:1.2,color:C.muted,marginBottom:8,marginTop:4}}>
+                    {group.label}
+                  </div>
+                )}
+                {group.items.map((entry,idx)=>{
+                  const cc = catColor(entry.category);
+                  return (
+                    <div key={entry.id} style={{...sCard,padding:"13px 16px",marginBottom:10,
+                      display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,
+                      border:`1px solid ${entry.isSubRecipe?C.border+"80":C.border}`,
+                      opacity:entry.isSubRecipe?0.85:1}}>
+                      <div style={{width:30,height:30,borderRadius:8,background:C.goldDim,
+                        border:`1px solid ${C.goldBorder}`,display:"flex",alignItems:"center",
+                        justifyContent:"center",color:C.gold,fontWeight:700,fontSize:13,flexShrink:0}}>
+                        {idx+1}
+                      </div>
+                      <div style={{flex:1}}>
+                        <div style={{fontWeight:600,fontSize:15,marginBottom:2}}>
+                          {entry.recipeName}
+                          {entry.isSubRecipe && <span style={{fontSize:11,color:C.muted,fontWeight:400,marginRight:6}}>({entry.parentName})</span>}
+                          {entry.partial && <span style={{fontSize:11,color:C.warn,fontWeight:600,marginRight:6}}>⚠️ חלקי</span>}
+                        </div>
+                        <div style={{color:C.muted,fontSize:12}}>
+                          <span style={{color:C.gold,fontWeight:600}}>{entry.quantity} {entry.unit}</span>
+                          {" · ×"}{entry.multiplier}
+                          {" · "}<span style={{color:cc.text}}>{entry.category}</span>
+                          {" · "}{fmtTime(entry.completedAt)}
+                          {entry.preparedBy&&` · ${entry.preparedBy}`}
+                        </div>
+                      </div>
+                      <button onClick={()=>{if(window.confirm(`למחוק "${entry.recipeName}" מהיומן?`)) onRemove(entry.id);}}
+                        style={{...sIconBtn,color:C.danger,minWidth:36,minHeight:36,justifyContent:"center"}}>
+                        <Trash2 size={16}/>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+            <div style={{...sCard,padding:"13px 18px",marginTop:12,display:"flex",
+              justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8,
+              background:C.goldDim,border:`1px solid ${C.goldBorder}`}}>
+              <span style={{color:C.muted,fontSize:14}}>סה״כ</span>
+              <div style={{display:"flex",gap:16,alignItems:"center"}}>
+                <span style={{color:C.gold,fontWeight:700,fontSize:18}}>{prepLog.filter(e=>!e.isSubRecipe).length} מתכונים</span>
+                {prepLog.some(e=>e.isSubRecipe)&&<span style={{color:C.muted,fontSize:14}}>+ {prepLog.filter(e=>e.isSubRecipe).length} תת-מתכונים</span>}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* ══ TOMORROW TASKS ══ */}
+        <div style={{marginTop:28,marginBottom:8}}>
+          <div style={{fontFamily:"'Playfair Display',serif",fontSize:20,color:C.text,marginBottom:4}}>
+            📌 משימות ליום שאחרי
+          </div>
+          <div style={{color:C.muted,fontSize:13,marginBottom:18}}>
+            הכנות שנשארו, מתכונים שדורשים זמן, או כל הערה לצוות
+          </div>
+        </div>
+
+        {/* Smart suggestions */}
+        {suggestions.length > 0 && (
+          <div style={{...sCard,padding:16,marginBottom:14,border:`1px solid rgba(201,168,76,0.25)`}}>
+            <div style={{fontSize:11,fontWeight:600,color:C.gold,textTransform:"uppercase",letterSpacing:1,marginBottom:12}}>
+              💡 הצעות חכמות — מתכונים שדורשים הכנה מראש
+            </div>
+            {suggestions.map(r => (
+              <div key={r.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+                padding:"10px 0",borderBottom:`1px solid ${C.border}`}}>
+                <div style={{flex:1,marginLeft:10}}>
+                  <div style={{fontSize:14,fontWeight:600,color:C.text}}>{r.emoji} {r.name}</div>
+                  <div style={{fontSize:12,color:C.gold,opacity:0.75,marginTop:2}}>{r.notes}</div>
+                </div>
+                <button onClick={()=>addTask(`הכן ${r.name} (${r.notes})`, r.id)}
+                  style={{
+                    padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:700,
+                    background:C.goldDim,border:`1px solid ${C.goldBorder}`,
+                    color:C.gold,cursor:"pointer",flexShrink:0,
+                    display:"flex",alignItems:"center",gap:5,
+                  }}>
+                  <Plus size={12}/> הוסף
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Current tasks list */}
+        {tomorrowTasks.length > 0 && (
+          <div style={{...sCard,padding:16,marginBottom:14}}>
+            <div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:1,marginBottom:12}}>
+              משימות שנוספו ({tomorrowTasks.filter(t=>!t.done).length} פתוחות)
+            </div>
+            {tomorrowTasks.map(task => (
+              <div key={task.id} style={{display:"flex",alignItems:"flex-start",gap:10,
+                padding:"10px 0",borderBottom:`1px solid ${C.border}`}}>
+                <button onClick={()=>toggleDone(task.id)} style={{
+                  minWidth:26,height:26,borderRadius:6,flexShrink:0,marginTop:1,
+                  border:`1px solid ${task.done?C.success:C.border}`,
+                  background:task.done?C.success:C.card,cursor:"pointer",
+                  display:"flex",alignItems:"center",justifyContent:"center",
+                }}>
+                  {task.done && <Check size={13} color="#0a0a0f"/>}
+                </button>
+                <div style={{flex:1,fontSize:14,color:task.done?C.dim:C.text,
+                  textDecoration:task.done?"line-through":"none",lineHeight:1.5,marginTop:3}}>
+                  {task.text}
+                </div>
+                <button onClick={()=>removeTask(task.id)}
+                  style={{...sIconBtn,color:C.danger,padding:4,flexShrink:0,marginTop:2}}>
+                  <X size={13}/>
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Add task — 3 options */}
+        <div style={{...sCard,padding:18,marginBottom:20}}>
+          <div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:1,marginBottom:14}}>
+            הוסף משימה
+          </div>
+
+          {/* Option 1: Free text */}
+          <div style={{display:"flex",gap:8,marginBottom:12}}>
+            <input
+              style={{...sInput,flex:1,fontSize:14,padding:"10px 12px"}}
+              placeholder="כתוב משימה חופשית..."
+              value={freeText}
+              onChange={e=>setFreeText(e.target.value)}
+              onKeyDown={e=>{if(e.key==="Enter"){addTask(freeText);setFreeText("");}}}
+            />
+            <button onClick={()=>{addTask(freeText);setFreeText("");}}
+              disabled={!freeText.trim()}
+              style={{
+                ...sGoldBtn, padding:"10px 16px", fontSize:14, flexShrink:0,
+                opacity:freeText.trim()?1:0.4,
+              }}>
+              <Plus size={15}/>
+            </button>
+          </div>
+
+          {/* Option 2: Pick from recipes */}
+          <button onClick={()=>setShowRecipePick(v=>!v)} style={{
+            width:"100%",padding:"10px 14px",borderRadius:8,fontSize:13,fontWeight:600,
+            border:`1px solid ${showRecipePick?C.goldBorder:C.border}`,
+            background:showRecipePick?C.goldDim:"transparent",
+            color:showRecipePick?C.gold:C.muted,cursor:"pointer",
+            display:"flex",alignItems:"center",justifyContent:"space-between",
+          }}>
+            <span style={{display:"flex",alignItems:"center",gap:6}}>
+              <ShoppingCart size={14}/> בחר מתכון מהרשימה
+            </span>
+            {showRecipePick ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
+          </button>
+
+          {/* Recipe picker dropdown */}
+          {showRecipePick && (
+            <div style={{marginTop:10,border:`1px solid ${C.border}`,borderRadius:10,overflow:"hidden"}}>
+              <div style={{padding:"10px 12px",background:"#0e0e18",borderBottom:`1px solid ${C.border}`}}>
+                <div style={{position:"relative"}}>
+                  <Search size={13} style={{position:"absolute",right:10,top:"50%",transform:"translateY(-50%)",color:C.muted}}/>
+                  <input style={{...sInput,fontSize:13,paddingRight:32,padding:"8px 32px 8px 10px",background:"transparent"}}
+                    placeholder="חפש מתכון..."
+                    value={recipeSearch}
+                    onChange={e=>setRecipeSearch(e.target.value)}/>
+                </div>
+              </div>
+              <div style={{maxHeight:280,overflowY:"auto"}}>
+                {filteredRecipes.length===0 && (
+                  <div style={{padding:"20px",textAlign:"center",color:C.dim,fontSize:13}}>לא נמצאו מתכונים</div>
+                )}
+                {filteredRecipes.map(r=>{
+                  const cc = catColor(r.category);
+                  return (
+                    <button key={r.id} onClick={()=>{
+                      addTask(`הכן ${r.name}`, r.id);
+                      setRecipeSearch("");
+                    }} style={{
+                      width:"100%",padding:"12px 14px",background:"transparent",
+                      border:"none",borderBottom:`1px solid ${C.border}`,
+                      display:"flex",alignItems:"center",justifyContent:"space-between",
+                      cursor:"pointer",textAlign:"right",
+                    }}>
+                      <div>
+                        <div style={{fontSize:14,color:C.text,fontWeight:500}}>
+                          {r.emoji} {r.name}
+                        </div>
+                        {r.notes && r.notes.includes("⏱") && (
+                          <div style={{fontSize:11,color:C.gold,opacity:0.7,marginTop:2}}>{r.notes}</div>
+                        )}
+                      </div>
+                      <span style={{background:cc.bg,color:cc.text,border:`1px solid ${cc.border}`,
+                        borderRadius:10,padding:"2px 8px",fontSize:10,fontWeight:600,flexShrink:0,marginRight:8}}>
+                        {r.category}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Export buttons */}
+        <div style={{display:"flex",gap:10,flexDirection:isMobile?"column":"row"}}>
+          <button onClick={onExport} style={{
+            ...sGoldBtn, flex:1, padding:"15px 12px", fontSize:isMobile?14:15,
+          }}>
+            <Download size={18}/>
+            Excel{tomorrowTasks.length>0?` (+${tomorrowTasks.length} מחר)`:""}
+          </button>
+          <button onClick={copyWhatsApp} style={{
+            flex:1, padding:"15px 12px", fontSize:isMobile?14:15, borderRadius:12,
+            fontWeight:700, cursor:"pointer", border:"none",
+            display:"flex", alignItems:"center", justifyContent:"center", gap:8,
+            background: waCopied ? C.success : "rgba(37,211,102,0.15)",
+            color: waCopied ? "#fff" : "#25d366",
+            transition:"background 0.3s,color 0.3s",
+          }}>
+            {waCopied ? <>✅ הועתק!</> : <>📱 העתק לוואטסאפ</>}
+          </button>
+        </div>
+
+        {/* Toast notification */}
+        {waCopied && (
+          <div style={{
+            position:"fixed", bottom: isMobile?80:24, left:"50%", transform:"translateX(-50%)",
+            background:C.success, color:"#0a0a0f", borderRadius:24, padding:"10px 22px",
+            fontSize:14, fontWeight:700, zIndex:999, boxShadow:"0 8px 24px rgba(0,0,0,0.4)",
+            display:"flex", alignItems:"center", gap:8, whiteSpace:"nowrap",
+            animation:"fadeInUp 0.2s ease",
+          }}>
+            ✅ הטקסט הועתק — פתח וואטסאפ והדבק!
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+    /* ── Mount ── */
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<BarPrepManager />);
+    // Hide loader once React mounts
+    const loader = document.getElementById("loader");
+    if (loader) loader.style.display = "none";
+  </script>
+</body>
+</html>
