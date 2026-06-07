@@ -2423,7 +2423,11 @@ function DaySummary({prepLog,todayHe,workerName,setWorkerName,onBack,onRemove,on
       function compileAndRun(src) {
         var result;
         try {
-          result = Babel.transform(src, { presets: ['react'] });
+          result = Babel.transform(src, {
+            presets: [['react', { runtime: 'classic' }]],
+            sourceType: 'script',
+            plugins: []
+          });
         } catch(e) {
           showError('Babel error: ' + e.message);
           return;
